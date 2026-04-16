@@ -1,0 +1,2393 @@
+	                            ; =============================================================================
+	                            ; Bad Apple Player for combined SMB ROM - FLICKER FREE
+	                            ; R7 = bank 3 (this code at $A000) - NEVER changes
+	                            ; R6 = frame data / audio at $C000 - time-shared
+	                            ; NMI calls here safely since R7 is stable
+	                            ; =============================================================================
+	                            
+	                            BA_mode          = $EB
+	                            BA_data_ptr_lo   = $00
+	                            BA_data_ptr_hi   = $01
+	                            BA_buf_ptr_lo    = $02
+	                            BA_buf_ptr_hi    = $03
+	                            BA_frame_bank    = $04
+	                            BA_audio_bank    = $05
+	                            BA_audio_phase   = $06
+	                            BA_audio_done    = $07
+	                            BA_nmi_count     = $08
+	                            BA_frames_lo     = $09
+	                            BA_frames_hi     = $0a
+	                            BA_temp          = $0b
+	                            BA_change_count  = $0c
+	                            BA_kf_lo         = $0d
+	                            BA_kf_hi         = $0e
+	                            BA_upload_ready  = $10
+	                            BA_upload_chunk  = $11
+	                            BA_dpcm_timer    = $12
+	                            MMC3_R6          = $46
+	                            
+	                            .include "ba_constants.asm"
+	                            ; Auto-generated constants
+	                            BA_FRAME_FIRST_BANK = 4
+	                            BA_AUDIO_FIRST_BANK = 64
+	                            BA_AUDIO_LAST_BANK  = 120
+	                            BA_TOTAL_FRAMES_LO  = $D6
+	                            BA_TOTAL_FRAMES_HI  = $0C
+	                            BA_DPCM_RATE_REG    = $8C
+	                            
+	                            NTBUF = $0300
+	                            FT_KEYFRAME = $80
+	                            FT_REPEAT   = $40
+	                            
+	                            .base $A000
+0A000                           
+0A000                           ; =============================================================================
+0A000                           BA_Init:
+0A000 2C 02 20                  -   BIT $2002
+0A003 10 FB                         BPL -
+0A005 2C 02 20                  -   BIT $2002
+0A008 10 FB                         BPL -
+0A00A A9 00                         LDA #$00
+0A00C A2 00                         LDX #$00
+0A00E 9D 00 00                  -   STA $0000,x
+0A011 9D 00 01                      STA $0100,x
+0A014 9D 00 02                      STA $0200,x
+0A017 9D 00 03                      STA $0300,x
+0A01A 9D 00 04                      STA $0400,x
+0A01D 9D 00 05                      STA $0500,x
+0A020 9D 00 06                      STA $0600,x
+0A023 9D 00 07                      STA $0700,x
+0A026 E8                            INX
+0A027 D0 E5                         BNE -
+0A029 2C 02 20                      BIT $2002
+0A02C A9 00                         LDA #$00
+0A02E 8D 06 20                      STA $2006
+0A031 8D 06 20                      STA $2006
+0A034 A2 00                         LDX #$00
+0A036 BD AB A2                  -   LDA BA_ChrTiles,x
+0A039 8D 07 20                      STA $2007
+0A03C E8                            INX
+0A03D D0 F7                         BNE -
+0A03F 2C 02 20                      BIT $2002
+0A042 A9 3F                         LDA #$3F
+0A044 8D 06 20                      STA $2006
+0A047 A9 00                         LDA #$00
+0A049 8D 06 20                      STA $2006
+0A04C A9 0F                         LDA #$0F
+0A04E 8D 07 20                      STA $2007
+0A051 8D 07 20                      STA $2007
+0A054 8D 07 20                      STA $2007
+0A057 A9 30                         LDA #$30
+0A059 8D 07 20                      STA $2007
+0A05C 2C 02 20                      BIT $2002
+0A05F A9 20                         LDA #$20
+0A061 8D 06 20                      STA $2006
+0A064 A9 00                         LDA #$00
+0A066 8D 06 20                      STA $2006
+0A069 A2 04                         LDX #$04
+0A06B A0 00                         LDY #$00
+0A06D A9 00                         LDA #$00
+0A06F 8D 07 20                  -   STA $2007
+0A072 C8                            INY
+0A073 D0 FA                         BNE -
+0A075 CA                            DEX
+0A076 D0 F7                         BNE -
+0A078 A9 00                         LDA #$00
+0A07A 85 00                         STA BA_data_ptr_lo
+0A07C A9 C0                         LDA #$C0
+0A07E 85 01                         STA BA_data_ptr_hi
+0A080 A9 04                         LDA #BA_FRAME_FIRST_BANK
+0A082 85 04                         STA BA_frame_bank
+0A084 A9 40                         LDA #BA_AUDIO_FIRST_BANK
+0A086 85 05                         STA BA_audio_bank
+0A088 A9 00                         LDA #$00
+0A08A 85 06                         STA BA_audio_phase
+0A08C 85 07                         STA BA_audio_done
+0A08E 85 08                         STA BA_nmi_count
+0A090 85 10                         STA BA_upload_ready
+0A092 85 11                         STA BA_upload_chunk
+0A094 A9 1D                         LDA #29
+0A096 85 12                         STA BA_dpcm_timer
+0A098 A9 D6                         LDA #BA_TOTAL_FRAMES_LO
+0A09A 85 09                         STA BA_frames_lo
+0A09C A9 0C                         LDA #BA_TOTAL_FRAMES_HI
+0A09E 85 0A                         STA BA_frames_hi
+0A0A0 A9 BA                         LDA #$BA
+0A0A2 85 EB                         STA BA_mode
+0A0A4                               ; Start DPCM
+0A0A4 A9 46                         LDA #MMC3_R6
+0A0A6 8D 00 80                      STA $8000
+0A0A9 A5 05                         LDA BA_audio_bank
+0A0AB 8D 01 80                      STA $8001
+0A0AE A9 8C                         LDA #BA_DPCM_RATE_REG
+0A0B0 8D 10 40                      STA $4010
+0A0B3 A9 7F                         LDA #$7F
+0A0B5 8D 11 40                      STA $4011
+0A0B8 A9 00                         LDA #$00
+0A0BA 8D 12 40                      STA $4012
+0A0BD A9 FF                         LDA #$FF
+0A0BF 8D 13 40                      STA $4013
+0A0C2 A9 10                         LDA #$10
+0A0C4 8D 15 40                      STA $4015
+0A0C7                               ; Enable
+0A0C7 2C 02 20                      BIT $2002
+0A0CA A9 00                         LDA #$00
+0A0CC 8D 05 20                      STA $2005
+0A0CF 8D 05 20                      STA $2005
+0A0D2 A9 80                         LDA #$80
+0A0D4 8D 00 20                      STA $2000
+0A0D7 A9 0A                         LDA #$0A
+0A0D9 8D 01 20                      STA $2001
+0A0DC                           
+0A0DC                           ; =============================================================================
+0A0DC                           BA_MainLoop:
+0A0DC A5 10                     -   LDA BA_upload_ready
+0A0DE D0 FC                         BNE -
+0A0E0 A5 09                         LDA BA_frames_lo
+0A0E2 05 0A                         ORA BA_frames_hi
+0A0E4 D0 03                         BNE BA_HasFrames
+0A0E6 4C 64 A1                      JMP BA_Halt
+0A0E9                           BA_HasFrames:
+0A0E9                               ; Frame data via R6 at $C000 (R7 stays on bank 3 = this code!)
+0A0E9 A9 46                         LDA #MMC3_R6
+0A0EB 8D 00 80                      STA $8000
+0A0EE A5 04                         LDA BA_frame_bank
+0A0F0 8D 01 80                      STA $8001
+0A0F3 20 C4 A1                      JSR BA_Decompress
+0A0F6                               ; Restore R6 to audio
+0A0F6 A5 07                         LDA BA_audio_done
+0A0F8 D0 54                         BNE BA_NoAudio
+0A0FA A9 46                         LDA #MMC3_R6
+0A0FC 8D 00 80                      STA $8000
+0A0FF A5 05                         LDA BA_audio_bank
+0A101 8D 01 80                      STA $8001
+0A104 C6 12                         DEC BA_dpcm_timer
+0A106 D0 46                         BNE BA_NoAudio
+0A108 A9 1D                         LDA #29
+0A10A 85 12                         STA BA_dpcm_timer
+0A10C A5 06                         LDA BA_audio_phase
+0A10E 49 01                         EOR #$01
+0A110 85 06                         STA BA_audio_phase
+0A112 D0 1A                         BNE BA_PlayB
+0A114 E6 05                         INC BA_audio_bank
+0A116 A5 05                         LDA BA_audio_bank
+0A118 C9 79                         CMP #BA_AUDIO_LAST_BANK+1
+0A11A B0 29                         BCS BA_AudioEnd
+0A11C A9 46                         LDA #MMC3_R6
+0A11E 8D 00 80                      STA $8000
+0A121 A5 05                         LDA BA_audio_bank
+0A123 8D 01 80                      STA $8001
+0A126 A9 00                         LDA #$00
+0A128 8D 12 40                      STA $4012
+0A12B 4C 33 A1                      JMP BA_AudioRestart
+0A12E                           BA_PlayB:
+0A12E A9 40                         LDA #$40
+0A130 8D 12 40                      STA $4012
+0A133                           BA_AudioRestart:
+0A133 A9 FF                         LDA #$FF
+0A135 8D 13 40                      STA $4013
+0A138 A9 00                         LDA #$00
+0A13A 8D 15 40                      STA $4015
+0A13D A9 10                         LDA #$10
+0A13F 8D 15 40                      STA $4015
+0A142 4C 4E A1                      JMP BA_NoAudio
+0A145                           BA_AudioEnd:
+0A145 A9 01                         LDA #$01
+0A147 85 07                         STA BA_audio_done
+0A149 A9 00                         LDA #$00
+0A14B 8D 15 40                      STA $4015
+0A14E                           BA_NoAudio:
+0A14E A9 00                         LDA #$00
+0A150 85 11                         STA BA_upload_chunk
+0A152 A9 01                         LDA #$01
+0A154 85 10                         STA BA_upload_ready
+0A156 A5 09                         LDA BA_frames_lo
+0A158 38                            SEC
+0A159 E9 01                         SBC #$01
+0A15B 85 09                         STA BA_frames_lo
+0A15D B0 02                         BCS +
+0A15F C6 0A                         DEC BA_frames_hi
+0A161 4C DC A0                  +   JMP BA_MainLoop
+0A164                           
+0A164                           ; =============================================================================
+0A164                           ; After Bad Apple finishes: reset back to SMB via JMP to Start ($8000)
+0A164                           ; Start is in bank 0 which gets mapped via the MMC3 init inside Start itself.
+0A164                           ; =============================================================================
+0A164                           BA_Halt:
+0A164 78                            SEI
+0A165 A9 00                         LDA #$00
+0A167 85 EB                         STA BA_mode               ; exit BA mode
+0A169 8D 00 20                      STA $2000                 ; disable NMI
+0A16C 8D 01 20                      STA $2001                 ; disable rendering
+0A16F 8D 15 40                      STA $4015                 ; silence
+0A172                               ; Bank 127 is always at $E000. Start ($8000) is in bank 0.
+0A172                               ; We need R6=0 in mode 0 for $8000 to have SMB code.
+0A172                               ; But Start itself sets up the banks. However, Start is AT $8000
+0A172                               ; and we need bank 0 mapped there to execute it.
+0A172                               ; Set mode 0, R6=bank0 so $8000 = SMB Start
+0A172 A9 06                         LDA #$06                  ; R6, mode 0
+0A174 8D 00 80                      STA $8000
+0A177 A9 00                         LDA #$00
+0A179 8D 01 80                      STA $8001
+0A17C                               ; Now $8000 has SMB Start. Jump there for full clean reset.
+0A17C 4C 00 80                      JMP $8000                 ; Start
+0A17F                           
+0A17F                           ; =============================================================================
+0A17F                           ; NMI HANDLER - called from $E000 bank. Safe because R7=bank3 always.
+0A17F                           ; Uploads one chunk per vblank using unrolled code. Fits in vblank = no flash.
+0A17F                           ; =============================================================================
+0A17F                           BA_NMI_Handler:
+0A17F E6 08                         INC BA_nmi_count
+0A181 A5 10                         LDA BA_upload_ready
+0A183 D0 01                         BNE BA_NMI_Do
+0A185 60                            RTS
+0A186                           BA_NMI_Do:
+0A186 A5 11                         LDA BA_upload_chunk
+0A188 F0 0E                         BEQ BA_DC0
+0A18A C9 01                         CMP #$01
+0A18C F0 10                         BEQ BA_DC1
+0A18E C9 02                         CMP #$02
+0A190 F0 12                         BEQ BA_DC2
+0A192 20 D5 B5                      JSR BA_Up3
+0A195 4C A7 A1                      JMP BA_NMI_Post
+0A198                           BA_DC0:
+0A198 20 AB A3                      JSR BA_Up0
+0A19B 4C A7 A1                      JMP BA_NMI_Post
+0A19E                           BA_DC1:
+0A19E 20 B9 A9                      JSR BA_Up1
+0A1A1 4C A7 A1                      JMP BA_NMI_Post
+0A1A4                           BA_DC2:
+0A1A4 20 C7 AF                      JSR BA_Up2
+0A1A7                           BA_NMI_Post:
+0A1A7 2C 02 20                      BIT $2002
+0A1AA A9 00                         LDA #$00
+0A1AC 8D 05 20                      STA $2005
+0A1AF 8D 05 20                      STA $2005
+0A1B2 A9 80                         LDA #$80
+0A1B4 8D 00 20                      STA $2000
+0A1B7 E6 11                         INC BA_upload_chunk
+0A1B9 A5 11                         LDA BA_upload_chunk
+0A1BB C9 04                         CMP #$04
+0A1BD D0 04                         BNE BA_NMI_Ret
+0A1BF A9 00                         LDA #$00
+0A1C1 85 10                         STA BA_upload_ready
+0A1C3                           BA_NMI_Ret:
+0A1C3 60                            RTS
+0A1C4                           
+0A1C4                           ; =============================================================================
+0A1C4                           ; DECOMPRESS
+0A1C4                           ; =============================================================================
+0A1C4                           BA_Decompress:
+0A1C4 20 73 A2                      JSR BA_ReadByte
+0A1C7 C9 80                         CMP #FT_KEYFRAME
+0A1C9 F0 08                         BEQ BA_Keyframe
+0A1CB 29 40                         AND #FT_REPEAT
+0A1CD D0 03                         BNE BA_RepeatRTS
+0A1CF 4C 14 A2                      JMP BA_Delta
+0A1D2                           BA_RepeatRTS:
+0A1D2 60                            RTS
+0A1D3                           BA_Keyframe:
+0A1D3 A9 00                         LDA #<NTBUF
+0A1D5 85 02                         STA BA_buf_ptr_lo
+0A1D7 A9 03                         LDA #>NTBUF
+0A1D9 85 03                         STA BA_buf_ptr_hi
+0A1DB A9 E0                         LDA #<480
+0A1DD 85 0D                         STA BA_kf_lo
+0A1DF A9 01                         LDA #>480
+0A1E1 85 0E                         STA BA_kf_hi
+0A1E3 A0 00                         LDY #$00
+0A1E5                           BA_KF_Loop:
+0A1E5 20 73 A2                      JSR BA_ReadByte
+0A1E8 85 0B                         STA BA_temp
+0A1EA 4A                            LSR
+0A1EB 4A                            LSR
+0A1EC 4A                            LSR
+0A1ED 4A                            LSR
+0A1EE 91 02                         STA (BA_buf_ptr_lo),y
+0A1F0 E6 02                         INC BA_buf_ptr_lo
+0A1F2 D0 02                         BNE +
+0A1F4 E6 03                         INC BA_buf_ptr_hi
+0A1F6 A5 0B                     +   LDA BA_temp
+0A1F8 29 0F                         AND #$0F
+0A1FA 91 02                         STA (BA_buf_ptr_lo),y
+0A1FC E6 02                         INC BA_buf_ptr_lo
+0A1FE D0 02                         BNE +
+0A200 E6 03                         INC BA_buf_ptr_hi
+0A202 A5 0D                     +   LDA BA_kf_lo
+0A204 38                            SEC
+0A205 E9 01                         SBC #$01
+0A207 85 0D                         STA BA_kf_lo
+0A209 B0 02                         BCS +
+0A20B C6 0E                         DEC BA_kf_hi
+0A20D A5 0D                     +   LDA BA_kf_lo
+0A20F 05 0E                         ORA BA_kf_hi
+0A211 D0 D2                         BNE BA_KF_Loop
+0A213 60                            RTS
+0A214                           
+0A214                           BA_Delta:
+0A214 A9 00                         LDA #<NTBUF
+0A216 85 02                         STA BA_buf_ptr_lo
+0A218 A9 03                         LDA #>NTBUF
+0A21A 85 03                         STA BA_buf_ptr_hi
+0A21C                           BA_Seg:
+0A21C 20 73 A2                      JSR BA_ReadByte
+0A21F 18                            CLC
+0A220 65 02                         ADC BA_buf_ptr_lo
+0A222 85 02                         STA BA_buf_ptr_lo
+0A224 90 02                         BCC +
+0A226 E6 03                         INC BA_buf_ptr_hi
+0A228 A5 03                     +   LDA BA_buf_ptr_hi
+0A22A C9 06                         CMP #$06
+0A22C 90 08                         BCC BA_RdCnt
+0A22E D0 42                         BNE BA_DDone
+0A230 A5 02                         LDA BA_buf_ptr_lo
+0A232 C9 C0                         CMP #$C0
+0A234 B0 3C                         BCS BA_DDone
+0A236                           BA_RdCnt:
+0A236 20 73 A2                      JSR BA_ReadByte
+0A239 85 0C                         STA BA_change_count
+0A23B F0 DF                         BEQ BA_Seg
+0A23D A0 00                         LDY #$00
+0A23F                           BA_Unpack:
+0A23F 20 73 A2                      JSR BA_ReadByte
+0A242 85 0B                         STA BA_temp
+0A244 4A                            LSR
+0A245 4A                            LSR
+0A246 4A                            LSR
+0A247 4A                            LSR
+0A248 91 02                         STA (BA_buf_ptr_lo),y
+0A24A E6 02                         INC BA_buf_ptr_lo
+0A24C D0 02                         BNE +
+0A24E E6 03                         INC BA_buf_ptr_hi
+0A250 C6 0C                     +   DEC BA_change_count
+0A252 F0 10                         BEQ BA_SEnd
+0A254 A5 0B                         LDA BA_temp
+0A256 29 0F                         AND #$0F
+0A258 91 02                         STA (BA_buf_ptr_lo),y
+0A25A E6 02                         INC BA_buf_ptr_lo
+0A25C D0 02                         BNE +
+0A25E E6 03                         INC BA_buf_ptr_hi
+0A260 C6 0C                     +   DEC BA_change_count
+0A262 D0 DB                         BNE BA_Unpack
+0A264                           BA_SEnd:
+0A264 A5 03                         LDA BA_buf_ptr_hi
+0A266 C9 06                         CMP #$06
+0A268 90 B2                         BCC BA_Seg
+0A26A D0 06                         BNE BA_DDone
+0A26C A5 02                         LDA BA_buf_ptr_lo
+0A26E C9 C0                         CMP #$C0
+0A270 90 AA                         BCC BA_Seg
+0A272                           BA_DDone:
+0A272 60                            RTS
+0A273                           
+0A273                           BA_ReadByte:
+0A273 A0 00                         LDY #$00
+0A275 B1 00                         LDA (BA_data_ptr_lo),y
+0A277 48                            PHA
+0A278 E6 00                         INC BA_data_ptr_lo
+0A27A D0 02                         BNE BA_RBChk
+0A27C E6 01                         INC BA_data_ptr_hi
+0A27E                           BA_RBChk:
+0A27E A5 01                         LDA BA_data_ptr_hi
+0A280 C9 E0                         CMP #$E0
+0A282 D0 25                         BNE BA_RBDone
+0A284 A9 00                         LDA #$00
+0A286 85 00                         STA BA_data_ptr_lo
+0A288 A9 C0                         LDA #$C0
+0A28A 85 01                         STA BA_data_ptr_hi
+0A28C E6 04                         INC BA_frame_bank
+0A28E A5 04                         LDA BA_frame_bank
+0A290 C9 40                         CMP #BA_AUDIO_FIRST_BANK
+0A292 B0 0D                         BCS BA_RBOver
+0A294 A9 46                         LDA #MMC3_R6
+0A296 8D 00 80                      STA $8000
+0A299 A5 04                         LDA BA_frame_bank
+0A29B 8D 01 80                      STA $8001
+0A29E 4C A9 A2                      JMP BA_RBDone
+0A2A1                           BA_RBOver:
+0A2A1 A9 00                         LDA #$00
+0A2A3 85 09                         STA BA_frames_lo
+0A2A5 85 0A                         STA BA_frames_hi
+0A2A7 C6 04                         DEC BA_frame_bank
+0A2A9                           BA_RBDone:
+0A2A9 68                            PLA
+0A2AA 60                            RTS
+0A2AB                           
+0A2AB                           ; =============================================================================
+0A2AB                           BA_ChrTiles:
+0A2AB 00 00 00 00 00 00 00 00..     .db $00,$00,$00,$00,$00,$00,$00,$00, $00,$00,$00,$00,$00,$00,$00,$00
+0A2BB 00 00 00 00 0F 0F 0F 0F..     .db $00,$00,$00,$00,$0F,$0F,$0F,$0F, $00,$00,$00,$00,$0F,$0F,$0F,$0F
+0A2CB 00 00 00 00 F0 F0 F0 F0..     .db $00,$00,$00,$00,$F0,$F0,$F0,$F0, $00,$00,$00,$00,$F0,$F0,$F0,$F0
+0A2DB 00 00 00 00 FF FF FF FF..     .db $00,$00,$00,$00,$FF,$FF,$FF,$FF, $00,$00,$00,$00,$FF,$FF,$FF,$FF
+0A2EB 0F 0F 0F 0F 00 00 00 00..     .db $0F,$0F,$0F,$0F,$00,$00,$00,$00, $0F,$0F,$0F,$0F,$00,$00,$00,$00
+0A2FB 0F 0F 0F 0F 0F 0F 0F 0F..     .db $0F,$0F,$0F,$0F,$0F,$0F,$0F,$0F, $0F,$0F,$0F,$0F,$0F,$0F,$0F,$0F
+0A30B 0F 0F 0F 0F F0 F0 F0 F0..     .db $0F,$0F,$0F,$0F,$F0,$F0,$F0,$F0, $0F,$0F,$0F,$0F,$F0,$F0,$F0,$F0
+0A31B 0F 0F 0F 0F FF FF FF FF..     .db $0F,$0F,$0F,$0F,$FF,$FF,$FF,$FF, $0F,$0F,$0F,$0F,$FF,$FF,$FF,$FF
+0A32B F0 F0 F0 F0 00 00 00 00..     .db $F0,$F0,$F0,$F0,$00,$00,$00,$00, $F0,$F0,$F0,$F0,$00,$00,$00,$00
+0A33B F0 F0 F0 F0 0F 0F 0F 0F..     .db $F0,$F0,$F0,$F0,$0F,$0F,$0F,$0F, $F0,$F0,$F0,$F0,$0F,$0F,$0F,$0F
+0A34B F0 F0 F0 F0 F0 F0 F0 F0..     .db $F0,$F0,$F0,$F0,$F0,$F0,$F0,$F0, $F0,$F0,$F0,$F0,$F0,$F0,$F0,$F0
+0A35B F0 F0 F0 F0 FF FF FF FF..     .db $F0,$F0,$F0,$F0,$FF,$FF,$FF,$FF, $F0,$F0,$F0,$F0,$FF,$FF,$FF,$FF
+0A36B FF FF FF FF 00 00 00 00..     .db $FF,$FF,$FF,$FF,$00,$00,$00,$00, $FF,$FF,$FF,$FF,$00,$00,$00,$00
+0A37B FF FF FF FF 0F 0F 0F 0F..     .db $FF,$FF,$FF,$FF,$0F,$0F,$0F,$0F, $FF,$FF,$FF,$FF,$0F,$0F,$0F,$0F
+0A38B FF FF FF FF F0 F0 F0 F0..     .db $FF,$FF,$FF,$FF,$F0,$F0,$F0,$F0, $FF,$FF,$FF,$FF,$F0,$F0,$F0,$F0
+0A39B FF FF FF FF FF FF FF FF..     .db $FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF, $FF,$FF,$FF,$FF,$FF,$FF,$FF,$FF
+0A3AB                           
+0A3AB                           ; =============================================================================
+0A3AB                           ; Unrolled upload chunks (generated by build script)
+0A3AB                           ; =============================================================================
+0A3AB                           .include "ba_upload.asm"
+0A3AB                           ; Auto-generated unrolled PPU upload - DO NOT EDIT
+0A3AB                           ; 8 cycles/byte, fits entirely within vblank. Zero rendering disable.
+0A3AB                           
+0A3AB                           BA_Up0:
+0A3AB 2C 02 20                      BIT $2002
+0A3AE A9 20                         LDA #$20
+0A3B0 8D 06 20                      STA $2006
+0A3B3 A9 00                         LDA #$00
+0A3B5 8D 06 20                      STA $2006
+0A3B8 AD 00 03                      LDA $0300
+0A3BB 8D 07 20                      STA $2007
+0A3BE AD 01 03                      LDA $0301
+0A3C1 8D 07 20                      STA $2007
+0A3C4 AD 02 03                      LDA $0302
+0A3C7 8D 07 20                      STA $2007
+0A3CA AD 03 03                      LDA $0303
+0A3CD 8D 07 20                      STA $2007
+0A3D0 AD 04 03                      LDA $0304
+0A3D3 8D 07 20                      STA $2007
+0A3D6 AD 05 03                      LDA $0305
+0A3D9 8D 07 20                      STA $2007
+0A3DC AD 06 03                      LDA $0306
+0A3DF 8D 07 20                      STA $2007
+0A3E2 AD 07 03                      LDA $0307
+0A3E5 8D 07 20                      STA $2007
+0A3E8 AD 08 03                      LDA $0308
+0A3EB 8D 07 20                      STA $2007
+0A3EE AD 09 03                      LDA $0309
+0A3F1 8D 07 20                      STA $2007
+0A3F4 AD 0A 03                      LDA $030A
+0A3F7 8D 07 20                      STA $2007
+0A3FA AD 0B 03                      LDA $030B
+0A3FD 8D 07 20                      STA $2007
+0A400 AD 0C 03                      LDA $030C
+0A403 8D 07 20                      STA $2007
+0A406 AD 0D 03                      LDA $030D
+0A409 8D 07 20                      STA $2007
+0A40C AD 0E 03                      LDA $030E
+0A40F 8D 07 20                      STA $2007
+0A412 AD 0F 03                      LDA $030F
+0A415 8D 07 20                      STA $2007
+0A418 AD 10 03                      LDA $0310
+0A41B 8D 07 20                      STA $2007
+0A41E AD 11 03                      LDA $0311
+0A421 8D 07 20                      STA $2007
+0A424 AD 12 03                      LDA $0312
+0A427 8D 07 20                      STA $2007
+0A42A AD 13 03                      LDA $0313
+0A42D 8D 07 20                      STA $2007
+0A430 AD 14 03                      LDA $0314
+0A433 8D 07 20                      STA $2007
+0A436 AD 15 03                      LDA $0315
+0A439 8D 07 20                      STA $2007
+0A43C AD 16 03                      LDA $0316
+0A43F 8D 07 20                      STA $2007
+0A442 AD 17 03                      LDA $0317
+0A445 8D 07 20                      STA $2007
+0A448 AD 18 03                      LDA $0318
+0A44B 8D 07 20                      STA $2007
+0A44E AD 19 03                      LDA $0319
+0A451 8D 07 20                      STA $2007
+0A454 AD 1A 03                      LDA $031A
+0A457 8D 07 20                      STA $2007
+0A45A AD 1B 03                      LDA $031B
+0A45D 8D 07 20                      STA $2007
+0A460 AD 1C 03                      LDA $031C
+0A463 8D 07 20                      STA $2007
+0A466 AD 1D 03                      LDA $031D
+0A469 8D 07 20                      STA $2007
+0A46C AD 1E 03                      LDA $031E
+0A46F 8D 07 20                      STA $2007
+0A472 AD 1F 03                      LDA $031F
+0A475 8D 07 20                      STA $2007
+0A478 AD 20 03                      LDA $0320
+0A47B 8D 07 20                      STA $2007
+0A47E AD 21 03                      LDA $0321
+0A481 8D 07 20                      STA $2007
+0A484 AD 22 03                      LDA $0322
+0A487 8D 07 20                      STA $2007
+0A48A AD 23 03                      LDA $0323
+0A48D 8D 07 20                      STA $2007
+0A490 AD 24 03                      LDA $0324
+0A493 8D 07 20                      STA $2007
+0A496 AD 25 03                      LDA $0325
+0A499 8D 07 20                      STA $2007
+0A49C AD 26 03                      LDA $0326
+0A49F 8D 07 20                      STA $2007
+0A4A2 AD 27 03                      LDA $0327
+0A4A5 8D 07 20                      STA $2007
+0A4A8 AD 28 03                      LDA $0328
+0A4AB 8D 07 20                      STA $2007
+0A4AE AD 29 03                      LDA $0329
+0A4B1 8D 07 20                      STA $2007
+0A4B4 AD 2A 03                      LDA $032A
+0A4B7 8D 07 20                      STA $2007
+0A4BA AD 2B 03                      LDA $032B
+0A4BD 8D 07 20                      STA $2007
+0A4C0 AD 2C 03                      LDA $032C
+0A4C3 8D 07 20                      STA $2007
+0A4C6 AD 2D 03                      LDA $032D
+0A4C9 8D 07 20                      STA $2007
+0A4CC AD 2E 03                      LDA $032E
+0A4CF 8D 07 20                      STA $2007
+0A4D2 AD 2F 03                      LDA $032F
+0A4D5 8D 07 20                      STA $2007
+0A4D8 AD 30 03                      LDA $0330
+0A4DB 8D 07 20                      STA $2007
+0A4DE AD 31 03                      LDA $0331
+0A4E1 8D 07 20                      STA $2007
+0A4E4 AD 32 03                      LDA $0332
+0A4E7 8D 07 20                      STA $2007
+0A4EA AD 33 03                      LDA $0333
+0A4ED 8D 07 20                      STA $2007
+0A4F0 AD 34 03                      LDA $0334
+0A4F3 8D 07 20                      STA $2007
+0A4F6 AD 35 03                      LDA $0335
+0A4F9 8D 07 20                      STA $2007
+0A4FC AD 36 03                      LDA $0336
+0A4FF 8D 07 20                      STA $2007
+0A502 AD 37 03                      LDA $0337
+0A505 8D 07 20                      STA $2007
+0A508 AD 38 03                      LDA $0338
+0A50B 8D 07 20                      STA $2007
+0A50E AD 39 03                      LDA $0339
+0A511 8D 07 20                      STA $2007
+0A514 AD 3A 03                      LDA $033A
+0A517 8D 07 20                      STA $2007
+0A51A AD 3B 03                      LDA $033B
+0A51D 8D 07 20                      STA $2007
+0A520 AD 3C 03                      LDA $033C
+0A523 8D 07 20                      STA $2007
+0A526 AD 3D 03                      LDA $033D
+0A529 8D 07 20                      STA $2007
+0A52C AD 3E 03                      LDA $033E
+0A52F 8D 07 20                      STA $2007
+0A532 AD 3F 03                      LDA $033F
+0A535 8D 07 20                      STA $2007
+0A538 AD 40 03                      LDA $0340
+0A53B 8D 07 20                      STA $2007
+0A53E AD 41 03                      LDA $0341
+0A541 8D 07 20                      STA $2007
+0A544 AD 42 03                      LDA $0342
+0A547 8D 07 20                      STA $2007
+0A54A AD 43 03                      LDA $0343
+0A54D 8D 07 20                      STA $2007
+0A550 AD 44 03                      LDA $0344
+0A553 8D 07 20                      STA $2007
+0A556 AD 45 03                      LDA $0345
+0A559 8D 07 20                      STA $2007
+0A55C AD 46 03                      LDA $0346
+0A55F 8D 07 20                      STA $2007
+0A562 AD 47 03                      LDA $0347
+0A565 8D 07 20                      STA $2007
+0A568 AD 48 03                      LDA $0348
+0A56B 8D 07 20                      STA $2007
+0A56E AD 49 03                      LDA $0349
+0A571 8D 07 20                      STA $2007
+0A574 AD 4A 03                      LDA $034A
+0A577 8D 07 20                      STA $2007
+0A57A AD 4B 03                      LDA $034B
+0A57D 8D 07 20                      STA $2007
+0A580 AD 4C 03                      LDA $034C
+0A583 8D 07 20                      STA $2007
+0A586 AD 4D 03                      LDA $034D
+0A589 8D 07 20                      STA $2007
+0A58C AD 4E 03                      LDA $034E
+0A58F 8D 07 20                      STA $2007
+0A592 AD 4F 03                      LDA $034F
+0A595 8D 07 20                      STA $2007
+0A598 AD 50 03                      LDA $0350
+0A59B 8D 07 20                      STA $2007
+0A59E AD 51 03                      LDA $0351
+0A5A1 8D 07 20                      STA $2007
+0A5A4 AD 52 03                      LDA $0352
+0A5A7 8D 07 20                      STA $2007
+0A5AA AD 53 03                      LDA $0353
+0A5AD 8D 07 20                      STA $2007
+0A5B0 AD 54 03                      LDA $0354
+0A5B3 8D 07 20                      STA $2007
+0A5B6 AD 55 03                      LDA $0355
+0A5B9 8D 07 20                      STA $2007
+0A5BC AD 56 03                      LDA $0356
+0A5BF 8D 07 20                      STA $2007
+0A5C2 AD 57 03                      LDA $0357
+0A5C5 8D 07 20                      STA $2007
+0A5C8 AD 58 03                      LDA $0358
+0A5CB 8D 07 20                      STA $2007
+0A5CE AD 59 03                      LDA $0359
+0A5D1 8D 07 20                      STA $2007
+0A5D4 AD 5A 03                      LDA $035A
+0A5D7 8D 07 20                      STA $2007
+0A5DA AD 5B 03                      LDA $035B
+0A5DD 8D 07 20                      STA $2007
+0A5E0 AD 5C 03                      LDA $035C
+0A5E3 8D 07 20                      STA $2007
+0A5E6 AD 5D 03                      LDA $035D
+0A5E9 8D 07 20                      STA $2007
+0A5EC AD 5E 03                      LDA $035E
+0A5EF 8D 07 20                      STA $2007
+0A5F2 AD 5F 03                      LDA $035F
+0A5F5 8D 07 20                      STA $2007
+0A5F8 AD 60 03                      LDA $0360
+0A5FB 8D 07 20                      STA $2007
+0A5FE AD 61 03                      LDA $0361
+0A601 8D 07 20                      STA $2007
+0A604 AD 62 03                      LDA $0362
+0A607 8D 07 20                      STA $2007
+0A60A AD 63 03                      LDA $0363
+0A60D 8D 07 20                      STA $2007
+0A610 AD 64 03                      LDA $0364
+0A613 8D 07 20                      STA $2007
+0A616 AD 65 03                      LDA $0365
+0A619 8D 07 20                      STA $2007
+0A61C AD 66 03                      LDA $0366
+0A61F 8D 07 20                      STA $2007
+0A622 AD 67 03                      LDA $0367
+0A625 8D 07 20                      STA $2007
+0A628 AD 68 03                      LDA $0368
+0A62B 8D 07 20                      STA $2007
+0A62E AD 69 03                      LDA $0369
+0A631 8D 07 20                      STA $2007
+0A634 AD 6A 03                      LDA $036A
+0A637 8D 07 20                      STA $2007
+0A63A AD 6B 03                      LDA $036B
+0A63D 8D 07 20                      STA $2007
+0A640 AD 6C 03                      LDA $036C
+0A643 8D 07 20                      STA $2007
+0A646 AD 6D 03                      LDA $036D
+0A649 8D 07 20                      STA $2007
+0A64C AD 6E 03                      LDA $036E
+0A64F 8D 07 20                      STA $2007
+0A652 AD 6F 03                      LDA $036F
+0A655 8D 07 20                      STA $2007
+0A658 AD 70 03                      LDA $0370
+0A65B 8D 07 20                      STA $2007
+0A65E AD 71 03                      LDA $0371
+0A661 8D 07 20                      STA $2007
+0A664 AD 72 03                      LDA $0372
+0A667 8D 07 20                      STA $2007
+0A66A AD 73 03                      LDA $0373
+0A66D 8D 07 20                      STA $2007
+0A670 AD 74 03                      LDA $0374
+0A673 8D 07 20                      STA $2007
+0A676 AD 75 03                      LDA $0375
+0A679 8D 07 20                      STA $2007
+0A67C AD 76 03                      LDA $0376
+0A67F 8D 07 20                      STA $2007
+0A682 AD 77 03                      LDA $0377
+0A685 8D 07 20                      STA $2007
+0A688 AD 78 03                      LDA $0378
+0A68B 8D 07 20                      STA $2007
+0A68E AD 79 03                      LDA $0379
+0A691 8D 07 20                      STA $2007
+0A694 AD 7A 03                      LDA $037A
+0A697 8D 07 20                      STA $2007
+0A69A AD 7B 03                      LDA $037B
+0A69D 8D 07 20                      STA $2007
+0A6A0 AD 7C 03                      LDA $037C
+0A6A3 8D 07 20                      STA $2007
+0A6A6 AD 7D 03                      LDA $037D
+0A6A9 8D 07 20                      STA $2007
+0A6AC AD 7E 03                      LDA $037E
+0A6AF 8D 07 20                      STA $2007
+0A6B2 AD 7F 03                      LDA $037F
+0A6B5 8D 07 20                      STA $2007
+0A6B8 AD 80 03                      LDA $0380
+0A6BB 8D 07 20                      STA $2007
+0A6BE AD 81 03                      LDA $0381
+0A6C1 8D 07 20                      STA $2007
+0A6C4 AD 82 03                      LDA $0382
+0A6C7 8D 07 20                      STA $2007
+0A6CA AD 83 03                      LDA $0383
+0A6CD 8D 07 20                      STA $2007
+0A6D0 AD 84 03                      LDA $0384
+0A6D3 8D 07 20                      STA $2007
+0A6D6 AD 85 03                      LDA $0385
+0A6D9 8D 07 20                      STA $2007
+0A6DC AD 86 03                      LDA $0386
+0A6DF 8D 07 20                      STA $2007
+0A6E2 AD 87 03                      LDA $0387
+0A6E5 8D 07 20                      STA $2007
+0A6E8 AD 88 03                      LDA $0388
+0A6EB 8D 07 20                      STA $2007
+0A6EE AD 89 03                      LDA $0389
+0A6F1 8D 07 20                      STA $2007
+0A6F4 AD 8A 03                      LDA $038A
+0A6F7 8D 07 20                      STA $2007
+0A6FA AD 8B 03                      LDA $038B
+0A6FD 8D 07 20                      STA $2007
+0A700 AD 8C 03                      LDA $038C
+0A703 8D 07 20                      STA $2007
+0A706 AD 8D 03                      LDA $038D
+0A709 8D 07 20                      STA $2007
+0A70C AD 8E 03                      LDA $038E
+0A70F 8D 07 20                      STA $2007
+0A712 AD 8F 03                      LDA $038F
+0A715 8D 07 20                      STA $2007
+0A718 AD 90 03                      LDA $0390
+0A71B 8D 07 20                      STA $2007
+0A71E AD 91 03                      LDA $0391
+0A721 8D 07 20                      STA $2007
+0A724 AD 92 03                      LDA $0392
+0A727 8D 07 20                      STA $2007
+0A72A AD 93 03                      LDA $0393
+0A72D 8D 07 20                      STA $2007
+0A730 AD 94 03                      LDA $0394
+0A733 8D 07 20                      STA $2007
+0A736 AD 95 03                      LDA $0395
+0A739 8D 07 20                      STA $2007
+0A73C AD 96 03                      LDA $0396
+0A73F 8D 07 20                      STA $2007
+0A742 AD 97 03                      LDA $0397
+0A745 8D 07 20                      STA $2007
+0A748 AD 98 03                      LDA $0398
+0A74B 8D 07 20                      STA $2007
+0A74E AD 99 03                      LDA $0399
+0A751 8D 07 20                      STA $2007
+0A754 AD 9A 03                      LDA $039A
+0A757 8D 07 20                      STA $2007
+0A75A AD 9B 03                      LDA $039B
+0A75D 8D 07 20                      STA $2007
+0A760 AD 9C 03                      LDA $039C
+0A763 8D 07 20                      STA $2007
+0A766 AD 9D 03                      LDA $039D
+0A769 8D 07 20                      STA $2007
+0A76C AD 9E 03                      LDA $039E
+0A76F 8D 07 20                      STA $2007
+0A772 AD 9F 03                      LDA $039F
+0A775 8D 07 20                      STA $2007
+0A778 AD A0 03                      LDA $03A0
+0A77B 8D 07 20                      STA $2007
+0A77E AD A1 03                      LDA $03A1
+0A781 8D 07 20                      STA $2007
+0A784 AD A2 03                      LDA $03A2
+0A787 8D 07 20                      STA $2007
+0A78A AD A3 03                      LDA $03A3
+0A78D 8D 07 20                      STA $2007
+0A790 AD A4 03                      LDA $03A4
+0A793 8D 07 20                      STA $2007
+0A796 AD A5 03                      LDA $03A5
+0A799 8D 07 20                      STA $2007
+0A79C AD A6 03                      LDA $03A6
+0A79F 8D 07 20                      STA $2007
+0A7A2 AD A7 03                      LDA $03A7
+0A7A5 8D 07 20                      STA $2007
+0A7A8 AD A8 03                      LDA $03A8
+0A7AB 8D 07 20                      STA $2007
+0A7AE AD A9 03                      LDA $03A9
+0A7B1 8D 07 20                      STA $2007
+0A7B4 AD AA 03                      LDA $03AA
+0A7B7 8D 07 20                      STA $2007
+0A7BA AD AB 03                      LDA $03AB
+0A7BD 8D 07 20                      STA $2007
+0A7C0 AD AC 03                      LDA $03AC
+0A7C3 8D 07 20                      STA $2007
+0A7C6 AD AD 03                      LDA $03AD
+0A7C9 8D 07 20                      STA $2007
+0A7CC AD AE 03                      LDA $03AE
+0A7CF 8D 07 20                      STA $2007
+0A7D2 AD AF 03                      LDA $03AF
+0A7D5 8D 07 20                      STA $2007
+0A7D8 AD B0 03                      LDA $03B0
+0A7DB 8D 07 20                      STA $2007
+0A7DE AD B1 03                      LDA $03B1
+0A7E1 8D 07 20                      STA $2007
+0A7E4 AD B2 03                      LDA $03B2
+0A7E7 8D 07 20                      STA $2007
+0A7EA AD B3 03                      LDA $03B3
+0A7ED 8D 07 20                      STA $2007
+0A7F0 AD B4 03                      LDA $03B4
+0A7F3 8D 07 20                      STA $2007
+0A7F6 AD B5 03                      LDA $03B5
+0A7F9 8D 07 20                      STA $2007
+0A7FC AD B6 03                      LDA $03B6
+0A7FF 8D 07 20                      STA $2007
+0A802 AD B7 03                      LDA $03B7
+0A805 8D 07 20                      STA $2007
+0A808 AD B8 03                      LDA $03B8
+0A80B 8D 07 20                      STA $2007
+0A80E AD B9 03                      LDA $03B9
+0A811 8D 07 20                      STA $2007
+0A814 AD BA 03                      LDA $03BA
+0A817 8D 07 20                      STA $2007
+0A81A AD BB 03                      LDA $03BB
+0A81D 8D 07 20                      STA $2007
+0A820 AD BC 03                      LDA $03BC
+0A823 8D 07 20                      STA $2007
+0A826 AD BD 03                      LDA $03BD
+0A829 8D 07 20                      STA $2007
+0A82C AD BE 03                      LDA $03BE
+0A82F 8D 07 20                      STA $2007
+0A832 AD BF 03                      LDA $03BF
+0A835 8D 07 20                      STA $2007
+0A838 AD C0 03                      LDA $03C0
+0A83B 8D 07 20                      STA $2007
+0A83E AD C1 03                      LDA $03C1
+0A841 8D 07 20                      STA $2007
+0A844 AD C2 03                      LDA $03C2
+0A847 8D 07 20                      STA $2007
+0A84A AD C3 03                      LDA $03C3
+0A84D 8D 07 20                      STA $2007
+0A850 AD C4 03                      LDA $03C4
+0A853 8D 07 20                      STA $2007
+0A856 AD C5 03                      LDA $03C5
+0A859 8D 07 20                      STA $2007
+0A85C AD C6 03                      LDA $03C6
+0A85F 8D 07 20                      STA $2007
+0A862 AD C7 03                      LDA $03C7
+0A865 8D 07 20                      STA $2007
+0A868 AD C8 03                      LDA $03C8
+0A86B 8D 07 20                      STA $2007
+0A86E AD C9 03                      LDA $03C9
+0A871 8D 07 20                      STA $2007
+0A874 AD CA 03                      LDA $03CA
+0A877 8D 07 20                      STA $2007
+0A87A AD CB 03                      LDA $03CB
+0A87D 8D 07 20                      STA $2007
+0A880 AD CC 03                      LDA $03CC
+0A883 8D 07 20                      STA $2007
+0A886 AD CD 03                      LDA $03CD
+0A889 8D 07 20                      STA $2007
+0A88C AD CE 03                      LDA $03CE
+0A88F 8D 07 20                      STA $2007
+0A892 AD CF 03                      LDA $03CF
+0A895 8D 07 20                      STA $2007
+0A898 AD D0 03                      LDA $03D0
+0A89B 8D 07 20                      STA $2007
+0A89E AD D1 03                      LDA $03D1
+0A8A1 8D 07 20                      STA $2007
+0A8A4 AD D2 03                      LDA $03D2
+0A8A7 8D 07 20                      STA $2007
+0A8AA AD D3 03                      LDA $03D3
+0A8AD 8D 07 20                      STA $2007
+0A8B0 AD D4 03                      LDA $03D4
+0A8B3 8D 07 20                      STA $2007
+0A8B6 AD D5 03                      LDA $03D5
+0A8B9 8D 07 20                      STA $2007
+0A8BC AD D6 03                      LDA $03D6
+0A8BF 8D 07 20                      STA $2007
+0A8C2 AD D7 03                      LDA $03D7
+0A8C5 8D 07 20                      STA $2007
+0A8C8 AD D8 03                      LDA $03D8
+0A8CB 8D 07 20                      STA $2007
+0A8CE AD D9 03                      LDA $03D9
+0A8D1 8D 07 20                      STA $2007
+0A8D4 AD DA 03                      LDA $03DA
+0A8D7 8D 07 20                      STA $2007
+0A8DA AD DB 03                      LDA $03DB
+0A8DD 8D 07 20                      STA $2007
+0A8E0 AD DC 03                      LDA $03DC
+0A8E3 8D 07 20                      STA $2007
+0A8E6 AD DD 03                      LDA $03DD
+0A8E9 8D 07 20                      STA $2007
+0A8EC AD DE 03                      LDA $03DE
+0A8EF 8D 07 20                      STA $2007
+0A8F2 AD DF 03                      LDA $03DF
+0A8F5 8D 07 20                      STA $2007
+0A8F8 AD E0 03                      LDA $03E0
+0A8FB 8D 07 20                      STA $2007
+0A8FE AD E1 03                      LDA $03E1
+0A901 8D 07 20                      STA $2007
+0A904 AD E2 03                      LDA $03E2
+0A907 8D 07 20                      STA $2007
+0A90A AD E3 03                      LDA $03E3
+0A90D 8D 07 20                      STA $2007
+0A910 AD E4 03                      LDA $03E4
+0A913 8D 07 20                      STA $2007
+0A916 AD E5 03                      LDA $03E5
+0A919 8D 07 20                      STA $2007
+0A91C AD E6 03                      LDA $03E6
+0A91F 8D 07 20                      STA $2007
+0A922 AD E7 03                      LDA $03E7
+0A925 8D 07 20                      STA $2007
+0A928 AD E8 03                      LDA $03E8
+0A92B 8D 07 20                      STA $2007
+0A92E AD E9 03                      LDA $03E9
+0A931 8D 07 20                      STA $2007
+0A934 AD EA 03                      LDA $03EA
+0A937 8D 07 20                      STA $2007
+0A93A AD EB 03                      LDA $03EB
+0A93D 8D 07 20                      STA $2007
+0A940 AD EC 03                      LDA $03EC
+0A943 8D 07 20                      STA $2007
+0A946 AD ED 03                      LDA $03ED
+0A949 8D 07 20                      STA $2007
+0A94C AD EE 03                      LDA $03EE
+0A94F 8D 07 20                      STA $2007
+0A952 AD EF 03                      LDA $03EF
+0A955 8D 07 20                      STA $2007
+0A958 AD F0 03                      LDA $03F0
+0A95B 8D 07 20                      STA $2007
+0A95E AD F1 03                      LDA $03F1
+0A961 8D 07 20                      STA $2007
+0A964 AD F2 03                      LDA $03F2
+0A967 8D 07 20                      STA $2007
+0A96A AD F3 03                      LDA $03F3
+0A96D 8D 07 20                      STA $2007
+0A970 AD F4 03                      LDA $03F4
+0A973 8D 07 20                      STA $2007
+0A976 AD F5 03                      LDA $03F5
+0A979 8D 07 20                      STA $2007
+0A97C AD F6 03                      LDA $03F6
+0A97F 8D 07 20                      STA $2007
+0A982 AD F7 03                      LDA $03F7
+0A985 8D 07 20                      STA $2007
+0A988 AD F8 03                      LDA $03F8
+0A98B 8D 07 20                      STA $2007
+0A98E AD F9 03                      LDA $03F9
+0A991 8D 07 20                      STA $2007
+0A994 AD FA 03                      LDA $03FA
+0A997 8D 07 20                      STA $2007
+0A99A AD FB 03                      LDA $03FB
+0A99D 8D 07 20                      STA $2007
+0A9A0 AD FC 03                      LDA $03FC
+0A9A3 8D 07 20                      STA $2007
+0A9A6 AD FD 03                      LDA $03FD
+0A9A9 8D 07 20                      STA $2007
+0A9AC AD FE 03                      LDA $03FE
+0A9AF 8D 07 20                      STA $2007
+0A9B2 AD FF 03                      LDA $03FF
+0A9B5 8D 07 20                      STA $2007
+0A9B8 60                            RTS
+0A9B9                           
+0A9B9                           BA_Up1:
+0A9B9 2C 02 20                      BIT $2002
+0A9BC A9 21                         LDA #$21
+0A9BE 8D 06 20                      STA $2006
+0A9C1 A9 00                         LDA #$00
+0A9C3 8D 06 20                      STA $2006
+0A9C6 AD 00 04                      LDA $0400
+0A9C9 8D 07 20                      STA $2007
+0A9CC AD 01 04                      LDA $0401
+0A9CF 8D 07 20                      STA $2007
+0A9D2 AD 02 04                      LDA $0402
+0A9D5 8D 07 20                      STA $2007
+0A9D8 AD 03 04                      LDA $0403
+0A9DB 8D 07 20                      STA $2007
+0A9DE AD 04 04                      LDA $0404
+0A9E1 8D 07 20                      STA $2007
+0A9E4 AD 05 04                      LDA $0405
+0A9E7 8D 07 20                      STA $2007
+0A9EA AD 06 04                      LDA $0406
+0A9ED 8D 07 20                      STA $2007
+0A9F0 AD 07 04                      LDA $0407
+0A9F3 8D 07 20                      STA $2007
+0A9F6 AD 08 04                      LDA $0408
+0A9F9 8D 07 20                      STA $2007
+0A9FC AD 09 04                      LDA $0409
+0A9FF 8D 07 20                      STA $2007
+0AA02 AD 0A 04                      LDA $040A
+0AA05 8D 07 20                      STA $2007
+0AA08 AD 0B 04                      LDA $040B
+0AA0B 8D 07 20                      STA $2007
+0AA0E AD 0C 04                      LDA $040C
+0AA11 8D 07 20                      STA $2007
+0AA14 AD 0D 04                      LDA $040D
+0AA17 8D 07 20                      STA $2007
+0AA1A AD 0E 04                      LDA $040E
+0AA1D 8D 07 20                      STA $2007
+0AA20 AD 0F 04                      LDA $040F
+0AA23 8D 07 20                      STA $2007
+0AA26 AD 10 04                      LDA $0410
+0AA29 8D 07 20                      STA $2007
+0AA2C AD 11 04                      LDA $0411
+0AA2F 8D 07 20                      STA $2007
+0AA32 AD 12 04                      LDA $0412
+0AA35 8D 07 20                      STA $2007
+0AA38 AD 13 04                      LDA $0413
+0AA3B 8D 07 20                      STA $2007
+0AA3E AD 14 04                      LDA $0414
+0AA41 8D 07 20                      STA $2007
+0AA44 AD 15 04                      LDA $0415
+0AA47 8D 07 20                      STA $2007
+0AA4A AD 16 04                      LDA $0416
+0AA4D 8D 07 20                      STA $2007
+0AA50 AD 17 04                      LDA $0417
+0AA53 8D 07 20                      STA $2007
+0AA56 AD 18 04                      LDA $0418
+0AA59 8D 07 20                      STA $2007
+0AA5C AD 19 04                      LDA $0419
+0AA5F 8D 07 20                      STA $2007
+0AA62 AD 1A 04                      LDA $041A
+0AA65 8D 07 20                      STA $2007
+0AA68 AD 1B 04                      LDA $041B
+0AA6B 8D 07 20                      STA $2007
+0AA6E AD 1C 04                      LDA $041C
+0AA71 8D 07 20                      STA $2007
+0AA74 AD 1D 04                      LDA $041D
+0AA77 8D 07 20                      STA $2007
+0AA7A AD 1E 04                      LDA $041E
+0AA7D 8D 07 20                      STA $2007
+0AA80 AD 1F 04                      LDA $041F
+0AA83 8D 07 20                      STA $2007
+0AA86 AD 20 04                      LDA $0420
+0AA89 8D 07 20                      STA $2007
+0AA8C AD 21 04                      LDA $0421
+0AA8F 8D 07 20                      STA $2007
+0AA92 AD 22 04                      LDA $0422
+0AA95 8D 07 20                      STA $2007
+0AA98 AD 23 04                      LDA $0423
+0AA9B 8D 07 20                      STA $2007
+0AA9E AD 24 04                      LDA $0424
+0AAA1 8D 07 20                      STA $2007
+0AAA4 AD 25 04                      LDA $0425
+0AAA7 8D 07 20                      STA $2007
+0AAAA AD 26 04                      LDA $0426
+0AAAD 8D 07 20                      STA $2007
+0AAB0 AD 27 04                      LDA $0427
+0AAB3 8D 07 20                      STA $2007
+0AAB6 AD 28 04                      LDA $0428
+0AAB9 8D 07 20                      STA $2007
+0AABC AD 29 04                      LDA $0429
+0AABF 8D 07 20                      STA $2007
+0AAC2 AD 2A 04                      LDA $042A
+0AAC5 8D 07 20                      STA $2007
+0AAC8 AD 2B 04                      LDA $042B
+0AACB 8D 07 20                      STA $2007
+0AACE AD 2C 04                      LDA $042C
+0AAD1 8D 07 20                      STA $2007
+0AAD4 AD 2D 04                      LDA $042D
+0AAD7 8D 07 20                      STA $2007
+0AADA AD 2E 04                      LDA $042E
+0AADD 8D 07 20                      STA $2007
+0AAE0 AD 2F 04                      LDA $042F
+0AAE3 8D 07 20                      STA $2007
+0AAE6 AD 30 04                      LDA $0430
+0AAE9 8D 07 20                      STA $2007
+0AAEC AD 31 04                      LDA $0431
+0AAEF 8D 07 20                      STA $2007
+0AAF2 AD 32 04                      LDA $0432
+0AAF5 8D 07 20                      STA $2007
+0AAF8 AD 33 04                      LDA $0433
+0AAFB 8D 07 20                      STA $2007
+0AAFE AD 34 04                      LDA $0434
+0AB01 8D 07 20                      STA $2007
+0AB04 AD 35 04                      LDA $0435
+0AB07 8D 07 20                      STA $2007
+0AB0A AD 36 04                      LDA $0436
+0AB0D 8D 07 20                      STA $2007
+0AB10 AD 37 04                      LDA $0437
+0AB13 8D 07 20                      STA $2007
+0AB16 AD 38 04                      LDA $0438
+0AB19 8D 07 20                      STA $2007
+0AB1C AD 39 04                      LDA $0439
+0AB1F 8D 07 20                      STA $2007
+0AB22 AD 3A 04                      LDA $043A
+0AB25 8D 07 20                      STA $2007
+0AB28 AD 3B 04                      LDA $043B
+0AB2B 8D 07 20                      STA $2007
+0AB2E AD 3C 04                      LDA $043C
+0AB31 8D 07 20                      STA $2007
+0AB34 AD 3D 04                      LDA $043D
+0AB37 8D 07 20                      STA $2007
+0AB3A AD 3E 04                      LDA $043E
+0AB3D 8D 07 20                      STA $2007
+0AB40 AD 3F 04                      LDA $043F
+0AB43 8D 07 20                      STA $2007
+0AB46 AD 40 04                      LDA $0440
+0AB49 8D 07 20                      STA $2007
+0AB4C AD 41 04                      LDA $0441
+0AB4F 8D 07 20                      STA $2007
+0AB52 AD 42 04                      LDA $0442
+0AB55 8D 07 20                      STA $2007
+0AB58 AD 43 04                      LDA $0443
+0AB5B 8D 07 20                      STA $2007
+0AB5E AD 44 04                      LDA $0444
+0AB61 8D 07 20                      STA $2007
+0AB64 AD 45 04                      LDA $0445
+0AB67 8D 07 20                      STA $2007
+0AB6A AD 46 04                      LDA $0446
+0AB6D 8D 07 20                      STA $2007
+0AB70 AD 47 04                      LDA $0447
+0AB73 8D 07 20                      STA $2007
+0AB76 AD 48 04                      LDA $0448
+0AB79 8D 07 20                      STA $2007
+0AB7C AD 49 04                      LDA $0449
+0AB7F 8D 07 20                      STA $2007
+0AB82 AD 4A 04                      LDA $044A
+0AB85 8D 07 20                      STA $2007
+0AB88 AD 4B 04                      LDA $044B
+0AB8B 8D 07 20                      STA $2007
+0AB8E AD 4C 04                      LDA $044C
+0AB91 8D 07 20                      STA $2007
+0AB94 AD 4D 04                      LDA $044D
+0AB97 8D 07 20                      STA $2007
+0AB9A AD 4E 04                      LDA $044E
+0AB9D 8D 07 20                      STA $2007
+0ABA0 AD 4F 04                      LDA $044F
+0ABA3 8D 07 20                      STA $2007
+0ABA6 AD 50 04                      LDA $0450
+0ABA9 8D 07 20                      STA $2007
+0ABAC AD 51 04                      LDA $0451
+0ABAF 8D 07 20                      STA $2007
+0ABB2 AD 52 04                      LDA $0452
+0ABB5 8D 07 20                      STA $2007
+0ABB8 AD 53 04                      LDA $0453
+0ABBB 8D 07 20                      STA $2007
+0ABBE AD 54 04                      LDA $0454
+0ABC1 8D 07 20                      STA $2007
+0ABC4 AD 55 04                      LDA $0455
+0ABC7 8D 07 20                      STA $2007
+0ABCA AD 56 04                      LDA $0456
+0ABCD 8D 07 20                      STA $2007
+0ABD0 AD 57 04                      LDA $0457
+0ABD3 8D 07 20                      STA $2007
+0ABD6 AD 58 04                      LDA $0458
+0ABD9 8D 07 20                      STA $2007
+0ABDC AD 59 04                      LDA $0459
+0ABDF 8D 07 20                      STA $2007
+0ABE2 AD 5A 04                      LDA $045A
+0ABE5 8D 07 20                      STA $2007
+0ABE8 AD 5B 04                      LDA $045B
+0ABEB 8D 07 20                      STA $2007
+0ABEE AD 5C 04                      LDA $045C
+0ABF1 8D 07 20                      STA $2007
+0ABF4 AD 5D 04                      LDA $045D
+0ABF7 8D 07 20                      STA $2007
+0ABFA AD 5E 04                      LDA $045E
+0ABFD 8D 07 20                      STA $2007
+0AC00 AD 5F 04                      LDA $045F
+0AC03 8D 07 20                      STA $2007
+0AC06 AD 60 04                      LDA $0460
+0AC09 8D 07 20                      STA $2007
+0AC0C AD 61 04                      LDA $0461
+0AC0F 8D 07 20                      STA $2007
+0AC12 AD 62 04                      LDA $0462
+0AC15 8D 07 20                      STA $2007
+0AC18 AD 63 04                      LDA $0463
+0AC1B 8D 07 20                      STA $2007
+0AC1E AD 64 04                      LDA $0464
+0AC21 8D 07 20                      STA $2007
+0AC24 AD 65 04                      LDA $0465
+0AC27 8D 07 20                      STA $2007
+0AC2A AD 66 04                      LDA $0466
+0AC2D 8D 07 20                      STA $2007
+0AC30 AD 67 04                      LDA $0467
+0AC33 8D 07 20                      STA $2007
+0AC36 AD 68 04                      LDA $0468
+0AC39 8D 07 20                      STA $2007
+0AC3C AD 69 04                      LDA $0469
+0AC3F 8D 07 20                      STA $2007
+0AC42 AD 6A 04                      LDA $046A
+0AC45 8D 07 20                      STA $2007
+0AC48 AD 6B 04                      LDA $046B
+0AC4B 8D 07 20                      STA $2007
+0AC4E AD 6C 04                      LDA $046C
+0AC51 8D 07 20                      STA $2007
+0AC54 AD 6D 04                      LDA $046D
+0AC57 8D 07 20                      STA $2007
+0AC5A AD 6E 04                      LDA $046E
+0AC5D 8D 07 20                      STA $2007
+0AC60 AD 6F 04                      LDA $046F
+0AC63 8D 07 20                      STA $2007
+0AC66 AD 70 04                      LDA $0470
+0AC69 8D 07 20                      STA $2007
+0AC6C AD 71 04                      LDA $0471
+0AC6F 8D 07 20                      STA $2007
+0AC72 AD 72 04                      LDA $0472
+0AC75 8D 07 20                      STA $2007
+0AC78 AD 73 04                      LDA $0473
+0AC7B 8D 07 20                      STA $2007
+0AC7E AD 74 04                      LDA $0474
+0AC81 8D 07 20                      STA $2007
+0AC84 AD 75 04                      LDA $0475
+0AC87 8D 07 20                      STA $2007
+0AC8A AD 76 04                      LDA $0476
+0AC8D 8D 07 20                      STA $2007
+0AC90 AD 77 04                      LDA $0477
+0AC93 8D 07 20                      STA $2007
+0AC96 AD 78 04                      LDA $0478
+0AC99 8D 07 20                      STA $2007
+0AC9C AD 79 04                      LDA $0479
+0AC9F 8D 07 20                      STA $2007
+0ACA2 AD 7A 04                      LDA $047A
+0ACA5 8D 07 20                      STA $2007
+0ACA8 AD 7B 04                      LDA $047B
+0ACAB 8D 07 20                      STA $2007
+0ACAE AD 7C 04                      LDA $047C
+0ACB1 8D 07 20                      STA $2007
+0ACB4 AD 7D 04                      LDA $047D
+0ACB7 8D 07 20                      STA $2007
+0ACBA AD 7E 04                      LDA $047E
+0ACBD 8D 07 20                      STA $2007
+0ACC0 AD 7F 04                      LDA $047F
+0ACC3 8D 07 20                      STA $2007
+0ACC6 AD 80 04                      LDA $0480
+0ACC9 8D 07 20                      STA $2007
+0ACCC AD 81 04                      LDA $0481
+0ACCF 8D 07 20                      STA $2007
+0ACD2 AD 82 04                      LDA $0482
+0ACD5 8D 07 20                      STA $2007
+0ACD8 AD 83 04                      LDA $0483
+0ACDB 8D 07 20                      STA $2007
+0ACDE AD 84 04                      LDA $0484
+0ACE1 8D 07 20                      STA $2007
+0ACE4 AD 85 04                      LDA $0485
+0ACE7 8D 07 20                      STA $2007
+0ACEA AD 86 04                      LDA $0486
+0ACED 8D 07 20                      STA $2007
+0ACF0 AD 87 04                      LDA $0487
+0ACF3 8D 07 20                      STA $2007
+0ACF6 AD 88 04                      LDA $0488
+0ACF9 8D 07 20                      STA $2007
+0ACFC AD 89 04                      LDA $0489
+0ACFF 8D 07 20                      STA $2007
+0AD02 AD 8A 04                      LDA $048A
+0AD05 8D 07 20                      STA $2007
+0AD08 AD 8B 04                      LDA $048B
+0AD0B 8D 07 20                      STA $2007
+0AD0E AD 8C 04                      LDA $048C
+0AD11 8D 07 20                      STA $2007
+0AD14 AD 8D 04                      LDA $048D
+0AD17 8D 07 20                      STA $2007
+0AD1A AD 8E 04                      LDA $048E
+0AD1D 8D 07 20                      STA $2007
+0AD20 AD 8F 04                      LDA $048F
+0AD23 8D 07 20                      STA $2007
+0AD26 AD 90 04                      LDA $0490
+0AD29 8D 07 20                      STA $2007
+0AD2C AD 91 04                      LDA $0491
+0AD2F 8D 07 20                      STA $2007
+0AD32 AD 92 04                      LDA $0492
+0AD35 8D 07 20                      STA $2007
+0AD38 AD 93 04                      LDA $0493
+0AD3B 8D 07 20                      STA $2007
+0AD3E AD 94 04                      LDA $0494
+0AD41 8D 07 20                      STA $2007
+0AD44 AD 95 04                      LDA $0495
+0AD47 8D 07 20                      STA $2007
+0AD4A AD 96 04                      LDA $0496
+0AD4D 8D 07 20                      STA $2007
+0AD50 AD 97 04                      LDA $0497
+0AD53 8D 07 20                      STA $2007
+0AD56 AD 98 04                      LDA $0498
+0AD59 8D 07 20                      STA $2007
+0AD5C AD 99 04                      LDA $0499
+0AD5F 8D 07 20                      STA $2007
+0AD62 AD 9A 04                      LDA $049A
+0AD65 8D 07 20                      STA $2007
+0AD68 AD 9B 04                      LDA $049B
+0AD6B 8D 07 20                      STA $2007
+0AD6E AD 9C 04                      LDA $049C
+0AD71 8D 07 20                      STA $2007
+0AD74 AD 9D 04                      LDA $049D
+0AD77 8D 07 20                      STA $2007
+0AD7A AD 9E 04                      LDA $049E
+0AD7D 8D 07 20                      STA $2007
+0AD80 AD 9F 04                      LDA $049F
+0AD83 8D 07 20                      STA $2007
+0AD86 AD A0 04                      LDA $04A0
+0AD89 8D 07 20                      STA $2007
+0AD8C AD A1 04                      LDA $04A1
+0AD8F 8D 07 20                      STA $2007
+0AD92 AD A2 04                      LDA $04A2
+0AD95 8D 07 20                      STA $2007
+0AD98 AD A3 04                      LDA $04A3
+0AD9B 8D 07 20                      STA $2007
+0AD9E AD A4 04                      LDA $04A4
+0ADA1 8D 07 20                      STA $2007
+0ADA4 AD A5 04                      LDA $04A5
+0ADA7 8D 07 20                      STA $2007
+0ADAA AD A6 04                      LDA $04A6
+0ADAD 8D 07 20                      STA $2007
+0ADB0 AD A7 04                      LDA $04A7
+0ADB3 8D 07 20                      STA $2007
+0ADB6 AD A8 04                      LDA $04A8
+0ADB9 8D 07 20                      STA $2007
+0ADBC AD A9 04                      LDA $04A9
+0ADBF 8D 07 20                      STA $2007
+0ADC2 AD AA 04                      LDA $04AA
+0ADC5 8D 07 20                      STA $2007
+0ADC8 AD AB 04                      LDA $04AB
+0ADCB 8D 07 20                      STA $2007
+0ADCE AD AC 04                      LDA $04AC
+0ADD1 8D 07 20                      STA $2007
+0ADD4 AD AD 04                      LDA $04AD
+0ADD7 8D 07 20                      STA $2007
+0ADDA AD AE 04                      LDA $04AE
+0ADDD 8D 07 20                      STA $2007
+0ADE0 AD AF 04                      LDA $04AF
+0ADE3 8D 07 20                      STA $2007
+0ADE6 AD B0 04                      LDA $04B0
+0ADE9 8D 07 20                      STA $2007
+0ADEC AD B1 04                      LDA $04B1
+0ADEF 8D 07 20                      STA $2007
+0ADF2 AD B2 04                      LDA $04B2
+0ADF5 8D 07 20                      STA $2007
+0ADF8 AD B3 04                      LDA $04B3
+0ADFB 8D 07 20                      STA $2007
+0ADFE AD B4 04                      LDA $04B4
+0AE01 8D 07 20                      STA $2007
+0AE04 AD B5 04                      LDA $04B5
+0AE07 8D 07 20                      STA $2007
+0AE0A AD B6 04                      LDA $04B6
+0AE0D 8D 07 20                      STA $2007
+0AE10 AD B7 04                      LDA $04B7
+0AE13 8D 07 20                      STA $2007
+0AE16 AD B8 04                      LDA $04B8
+0AE19 8D 07 20                      STA $2007
+0AE1C AD B9 04                      LDA $04B9
+0AE1F 8D 07 20                      STA $2007
+0AE22 AD BA 04                      LDA $04BA
+0AE25 8D 07 20                      STA $2007
+0AE28 AD BB 04                      LDA $04BB
+0AE2B 8D 07 20                      STA $2007
+0AE2E AD BC 04                      LDA $04BC
+0AE31 8D 07 20                      STA $2007
+0AE34 AD BD 04                      LDA $04BD
+0AE37 8D 07 20                      STA $2007
+0AE3A AD BE 04                      LDA $04BE
+0AE3D 8D 07 20                      STA $2007
+0AE40 AD BF 04                      LDA $04BF
+0AE43 8D 07 20                      STA $2007
+0AE46 AD C0 04                      LDA $04C0
+0AE49 8D 07 20                      STA $2007
+0AE4C AD C1 04                      LDA $04C1
+0AE4F 8D 07 20                      STA $2007
+0AE52 AD C2 04                      LDA $04C2
+0AE55 8D 07 20                      STA $2007
+0AE58 AD C3 04                      LDA $04C3
+0AE5B 8D 07 20                      STA $2007
+0AE5E AD C4 04                      LDA $04C4
+0AE61 8D 07 20                      STA $2007
+0AE64 AD C5 04                      LDA $04C5
+0AE67 8D 07 20                      STA $2007
+0AE6A AD C6 04                      LDA $04C6
+0AE6D 8D 07 20                      STA $2007
+0AE70 AD C7 04                      LDA $04C7
+0AE73 8D 07 20                      STA $2007
+0AE76 AD C8 04                      LDA $04C8
+0AE79 8D 07 20                      STA $2007
+0AE7C AD C9 04                      LDA $04C9
+0AE7F 8D 07 20                      STA $2007
+0AE82 AD CA 04                      LDA $04CA
+0AE85 8D 07 20                      STA $2007
+0AE88 AD CB 04                      LDA $04CB
+0AE8B 8D 07 20                      STA $2007
+0AE8E AD CC 04                      LDA $04CC
+0AE91 8D 07 20                      STA $2007
+0AE94 AD CD 04                      LDA $04CD
+0AE97 8D 07 20                      STA $2007
+0AE9A AD CE 04                      LDA $04CE
+0AE9D 8D 07 20                      STA $2007
+0AEA0 AD CF 04                      LDA $04CF
+0AEA3 8D 07 20                      STA $2007
+0AEA6 AD D0 04                      LDA $04D0
+0AEA9 8D 07 20                      STA $2007
+0AEAC AD D1 04                      LDA $04D1
+0AEAF 8D 07 20                      STA $2007
+0AEB2 AD D2 04                      LDA $04D2
+0AEB5 8D 07 20                      STA $2007
+0AEB8 AD D3 04                      LDA $04D3
+0AEBB 8D 07 20                      STA $2007
+0AEBE AD D4 04                      LDA $04D4
+0AEC1 8D 07 20                      STA $2007
+0AEC4 AD D5 04                      LDA $04D5
+0AEC7 8D 07 20                      STA $2007
+0AECA AD D6 04                      LDA $04D6
+0AECD 8D 07 20                      STA $2007
+0AED0 AD D7 04                      LDA $04D7
+0AED3 8D 07 20                      STA $2007
+0AED6 AD D8 04                      LDA $04D8
+0AED9 8D 07 20                      STA $2007
+0AEDC AD D9 04                      LDA $04D9
+0AEDF 8D 07 20                      STA $2007
+0AEE2 AD DA 04                      LDA $04DA
+0AEE5 8D 07 20                      STA $2007
+0AEE8 AD DB 04                      LDA $04DB
+0AEEB 8D 07 20                      STA $2007
+0AEEE AD DC 04                      LDA $04DC
+0AEF1 8D 07 20                      STA $2007
+0AEF4 AD DD 04                      LDA $04DD
+0AEF7 8D 07 20                      STA $2007
+0AEFA AD DE 04                      LDA $04DE
+0AEFD 8D 07 20                      STA $2007
+0AF00 AD DF 04                      LDA $04DF
+0AF03 8D 07 20                      STA $2007
+0AF06 AD E0 04                      LDA $04E0
+0AF09 8D 07 20                      STA $2007
+0AF0C AD E1 04                      LDA $04E1
+0AF0F 8D 07 20                      STA $2007
+0AF12 AD E2 04                      LDA $04E2
+0AF15 8D 07 20                      STA $2007
+0AF18 AD E3 04                      LDA $04E3
+0AF1B 8D 07 20                      STA $2007
+0AF1E AD E4 04                      LDA $04E4
+0AF21 8D 07 20                      STA $2007
+0AF24 AD E5 04                      LDA $04E5
+0AF27 8D 07 20                      STA $2007
+0AF2A AD E6 04                      LDA $04E6
+0AF2D 8D 07 20                      STA $2007
+0AF30 AD E7 04                      LDA $04E7
+0AF33 8D 07 20                      STA $2007
+0AF36 AD E8 04                      LDA $04E8
+0AF39 8D 07 20                      STA $2007
+0AF3C AD E9 04                      LDA $04E9
+0AF3F 8D 07 20                      STA $2007
+0AF42 AD EA 04                      LDA $04EA
+0AF45 8D 07 20                      STA $2007
+0AF48 AD EB 04                      LDA $04EB
+0AF4B 8D 07 20                      STA $2007
+0AF4E AD EC 04                      LDA $04EC
+0AF51 8D 07 20                      STA $2007
+0AF54 AD ED 04                      LDA $04ED
+0AF57 8D 07 20                      STA $2007
+0AF5A AD EE 04                      LDA $04EE
+0AF5D 8D 07 20                      STA $2007
+0AF60 AD EF 04                      LDA $04EF
+0AF63 8D 07 20                      STA $2007
+0AF66 AD F0 04                      LDA $04F0
+0AF69 8D 07 20                      STA $2007
+0AF6C AD F1 04                      LDA $04F1
+0AF6F 8D 07 20                      STA $2007
+0AF72 AD F2 04                      LDA $04F2
+0AF75 8D 07 20                      STA $2007
+0AF78 AD F3 04                      LDA $04F3
+0AF7B 8D 07 20                      STA $2007
+0AF7E AD F4 04                      LDA $04F4
+0AF81 8D 07 20                      STA $2007
+0AF84 AD F5 04                      LDA $04F5
+0AF87 8D 07 20                      STA $2007
+0AF8A AD F6 04                      LDA $04F6
+0AF8D 8D 07 20                      STA $2007
+0AF90 AD F7 04                      LDA $04F7
+0AF93 8D 07 20                      STA $2007
+0AF96 AD F8 04                      LDA $04F8
+0AF99 8D 07 20                      STA $2007
+0AF9C AD F9 04                      LDA $04F9
+0AF9F 8D 07 20                      STA $2007
+0AFA2 AD FA 04                      LDA $04FA
+0AFA5 8D 07 20                      STA $2007
+0AFA8 AD FB 04                      LDA $04FB
+0AFAB 8D 07 20                      STA $2007
+0AFAE AD FC 04                      LDA $04FC
+0AFB1 8D 07 20                      STA $2007
+0AFB4 AD FD 04                      LDA $04FD
+0AFB7 8D 07 20                      STA $2007
+0AFBA AD FE 04                      LDA $04FE
+0AFBD 8D 07 20                      STA $2007
+0AFC0 AD FF 04                      LDA $04FF
+0AFC3 8D 07 20                      STA $2007
+0AFC6 60                            RTS
+0AFC7                           
+0AFC7                           BA_Up2:
+0AFC7 2C 02 20                      BIT $2002
+0AFCA A9 22                         LDA #$22
+0AFCC 8D 06 20                      STA $2006
+0AFCF A9 00                         LDA #$00
+0AFD1 8D 06 20                      STA $2006
+0AFD4 AD 00 05                      LDA $0500
+0AFD7 8D 07 20                      STA $2007
+0AFDA AD 01 05                      LDA $0501
+0AFDD 8D 07 20                      STA $2007
+0AFE0 AD 02 05                      LDA $0502
+0AFE3 8D 07 20                      STA $2007
+0AFE6 AD 03 05                      LDA $0503
+0AFE9 8D 07 20                      STA $2007
+0AFEC AD 04 05                      LDA $0504
+0AFEF 8D 07 20                      STA $2007
+0AFF2 AD 05 05                      LDA $0505
+0AFF5 8D 07 20                      STA $2007
+0AFF8 AD 06 05                      LDA $0506
+0AFFB 8D 07 20                      STA $2007
+0AFFE AD 07 05                      LDA $0507
+0B001 8D 07 20                      STA $2007
+0B004 AD 08 05                      LDA $0508
+0B007 8D 07 20                      STA $2007
+0B00A AD 09 05                      LDA $0509
+0B00D 8D 07 20                      STA $2007
+0B010 AD 0A 05                      LDA $050A
+0B013 8D 07 20                      STA $2007
+0B016 AD 0B 05                      LDA $050B
+0B019 8D 07 20                      STA $2007
+0B01C AD 0C 05                      LDA $050C
+0B01F 8D 07 20                      STA $2007
+0B022 AD 0D 05                      LDA $050D
+0B025 8D 07 20                      STA $2007
+0B028 AD 0E 05                      LDA $050E
+0B02B 8D 07 20                      STA $2007
+0B02E AD 0F 05                      LDA $050F
+0B031 8D 07 20                      STA $2007
+0B034 AD 10 05                      LDA $0510
+0B037 8D 07 20                      STA $2007
+0B03A AD 11 05                      LDA $0511
+0B03D 8D 07 20                      STA $2007
+0B040 AD 12 05                      LDA $0512
+0B043 8D 07 20                      STA $2007
+0B046 AD 13 05                      LDA $0513
+0B049 8D 07 20                      STA $2007
+0B04C AD 14 05                      LDA $0514
+0B04F 8D 07 20                      STA $2007
+0B052 AD 15 05                      LDA $0515
+0B055 8D 07 20                      STA $2007
+0B058 AD 16 05                      LDA $0516
+0B05B 8D 07 20                      STA $2007
+0B05E AD 17 05                      LDA $0517
+0B061 8D 07 20                      STA $2007
+0B064 AD 18 05                      LDA $0518
+0B067 8D 07 20                      STA $2007
+0B06A AD 19 05                      LDA $0519
+0B06D 8D 07 20                      STA $2007
+0B070 AD 1A 05                      LDA $051A
+0B073 8D 07 20                      STA $2007
+0B076 AD 1B 05                      LDA $051B
+0B079 8D 07 20                      STA $2007
+0B07C AD 1C 05                      LDA $051C
+0B07F 8D 07 20                      STA $2007
+0B082 AD 1D 05                      LDA $051D
+0B085 8D 07 20                      STA $2007
+0B088 AD 1E 05                      LDA $051E
+0B08B 8D 07 20                      STA $2007
+0B08E AD 1F 05                      LDA $051F
+0B091 8D 07 20                      STA $2007
+0B094 AD 20 05                      LDA $0520
+0B097 8D 07 20                      STA $2007
+0B09A AD 21 05                      LDA $0521
+0B09D 8D 07 20                      STA $2007
+0B0A0 AD 22 05                      LDA $0522
+0B0A3 8D 07 20                      STA $2007
+0B0A6 AD 23 05                      LDA $0523
+0B0A9 8D 07 20                      STA $2007
+0B0AC AD 24 05                      LDA $0524
+0B0AF 8D 07 20                      STA $2007
+0B0B2 AD 25 05                      LDA $0525
+0B0B5 8D 07 20                      STA $2007
+0B0B8 AD 26 05                      LDA $0526
+0B0BB 8D 07 20                      STA $2007
+0B0BE AD 27 05                      LDA $0527
+0B0C1 8D 07 20                      STA $2007
+0B0C4 AD 28 05                      LDA $0528
+0B0C7 8D 07 20                      STA $2007
+0B0CA AD 29 05                      LDA $0529
+0B0CD 8D 07 20                      STA $2007
+0B0D0 AD 2A 05                      LDA $052A
+0B0D3 8D 07 20                      STA $2007
+0B0D6 AD 2B 05                      LDA $052B
+0B0D9 8D 07 20                      STA $2007
+0B0DC AD 2C 05                      LDA $052C
+0B0DF 8D 07 20                      STA $2007
+0B0E2 AD 2D 05                      LDA $052D
+0B0E5 8D 07 20                      STA $2007
+0B0E8 AD 2E 05                      LDA $052E
+0B0EB 8D 07 20                      STA $2007
+0B0EE AD 2F 05                      LDA $052F
+0B0F1 8D 07 20                      STA $2007
+0B0F4 AD 30 05                      LDA $0530
+0B0F7 8D 07 20                      STA $2007
+0B0FA AD 31 05                      LDA $0531
+0B0FD 8D 07 20                      STA $2007
+0B100 AD 32 05                      LDA $0532
+0B103 8D 07 20                      STA $2007
+0B106 AD 33 05                      LDA $0533
+0B109 8D 07 20                      STA $2007
+0B10C AD 34 05                      LDA $0534
+0B10F 8D 07 20                      STA $2007
+0B112 AD 35 05                      LDA $0535
+0B115 8D 07 20                      STA $2007
+0B118 AD 36 05                      LDA $0536
+0B11B 8D 07 20                      STA $2007
+0B11E AD 37 05                      LDA $0537
+0B121 8D 07 20                      STA $2007
+0B124 AD 38 05                      LDA $0538
+0B127 8D 07 20                      STA $2007
+0B12A AD 39 05                      LDA $0539
+0B12D 8D 07 20                      STA $2007
+0B130 AD 3A 05                      LDA $053A
+0B133 8D 07 20                      STA $2007
+0B136 AD 3B 05                      LDA $053B
+0B139 8D 07 20                      STA $2007
+0B13C AD 3C 05                      LDA $053C
+0B13F 8D 07 20                      STA $2007
+0B142 AD 3D 05                      LDA $053D
+0B145 8D 07 20                      STA $2007
+0B148 AD 3E 05                      LDA $053E
+0B14B 8D 07 20                      STA $2007
+0B14E AD 3F 05                      LDA $053F
+0B151 8D 07 20                      STA $2007
+0B154 AD 40 05                      LDA $0540
+0B157 8D 07 20                      STA $2007
+0B15A AD 41 05                      LDA $0541
+0B15D 8D 07 20                      STA $2007
+0B160 AD 42 05                      LDA $0542
+0B163 8D 07 20                      STA $2007
+0B166 AD 43 05                      LDA $0543
+0B169 8D 07 20                      STA $2007
+0B16C AD 44 05                      LDA $0544
+0B16F 8D 07 20                      STA $2007
+0B172 AD 45 05                      LDA $0545
+0B175 8D 07 20                      STA $2007
+0B178 AD 46 05                      LDA $0546
+0B17B 8D 07 20                      STA $2007
+0B17E AD 47 05                      LDA $0547
+0B181 8D 07 20                      STA $2007
+0B184 AD 48 05                      LDA $0548
+0B187 8D 07 20                      STA $2007
+0B18A AD 49 05                      LDA $0549
+0B18D 8D 07 20                      STA $2007
+0B190 AD 4A 05                      LDA $054A
+0B193 8D 07 20                      STA $2007
+0B196 AD 4B 05                      LDA $054B
+0B199 8D 07 20                      STA $2007
+0B19C AD 4C 05                      LDA $054C
+0B19F 8D 07 20                      STA $2007
+0B1A2 AD 4D 05                      LDA $054D
+0B1A5 8D 07 20                      STA $2007
+0B1A8 AD 4E 05                      LDA $054E
+0B1AB 8D 07 20                      STA $2007
+0B1AE AD 4F 05                      LDA $054F
+0B1B1 8D 07 20                      STA $2007
+0B1B4 AD 50 05                      LDA $0550
+0B1B7 8D 07 20                      STA $2007
+0B1BA AD 51 05                      LDA $0551
+0B1BD 8D 07 20                      STA $2007
+0B1C0 AD 52 05                      LDA $0552
+0B1C3 8D 07 20                      STA $2007
+0B1C6 AD 53 05                      LDA $0553
+0B1C9 8D 07 20                      STA $2007
+0B1CC AD 54 05                      LDA $0554
+0B1CF 8D 07 20                      STA $2007
+0B1D2 AD 55 05                      LDA $0555
+0B1D5 8D 07 20                      STA $2007
+0B1D8 AD 56 05                      LDA $0556
+0B1DB 8D 07 20                      STA $2007
+0B1DE AD 57 05                      LDA $0557
+0B1E1 8D 07 20                      STA $2007
+0B1E4 AD 58 05                      LDA $0558
+0B1E7 8D 07 20                      STA $2007
+0B1EA AD 59 05                      LDA $0559
+0B1ED 8D 07 20                      STA $2007
+0B1F0 AD 5A 05                      LDA $055A
+0B1F3 8D 07 20                      STA $2007
+0B1F6 AD 5B 05                      LDA $055B
+0B1F9 8D 07 20                      STA $2007
+0B1FC AD 5C 05                      LDA $055C
+0B1FF 8D 07 20                      STA $2007
+0B202 AD 5D 05                      LDA $055D
+0B205 8D 07 20                      STA $2007
+0B208 AD 5E 05                      LDA $055E
+0B20B 8D 07 20                      STA $2007
+0B20E AD 5F 05                      LDA $055F
+0B211 8D 07 20                      STA $2007
+0B214 AD 60 05                      LDA $0560
+0B217 8D 07 20                      STA $2007
+0B21A AD 61 05                      LDA $0561
+0B21D 8D 07 20                      STA $2007
+0B220 AD 62 05                      LDA $0562
+0B223 8D 07 20                      STA $2007
+0B226 AD 63 05                      LDA $0563
+0B229 8D 07 20                      STA $2007
+0B22C AD 64 05                      LDA $0564
+0B22F 8D 07 20                      STA $2007
+0B232 AD 65 05                      LDA $0565
+0B235 8D 07 20                      STA $2007
+0B238 AD 66 05                      LDA $0566
+0B23B 8D 07 20                      STA $2007
+0B23E AD 67 05                      LDA $0567
+0B241 8D 07 20                      STA $2007
+0B244 AD 68 05                      LDA $0568
+0B247 8D 07 20                      STA $2007
+0B24A AD 69 05                      LDA $0569
+0B24D 8D 07 20                      STA $2007
+0B250 AD 6A 05                      LDA $056A
+0B253 8D 07 20                      STA $2007
+0B256 AD 6B 05                      LDA $056B
+0B259 8D 07 20                      STA $2007
+0B25C AD 6C 05                      LDA $056C
+0B25F 8D 07 20                      STA $2007
+0B262 AD 6D 05                      LDA $056D
+0B265 8D 07 20                      STA $2007
+0B268 AD 6E 05                      LDA $056E
+0B26B 8D 07 20                      STA $2007
+0B26E AD 6F 05                      LDA $056F
+0B271 8D 07 20                      STA $2007
+0B274 AD 70 05                      LDA $0570
+0B277 8D 07 20                      STA $2007
+0B27A AD 71 05                      LDA $0571
+0B27D 8D 07 20                      STA $2007
+0B280 AD 72 05                      LDA $0572
+0B283 8D 07 20                      STA $2007
+0B286 AD 73 05                      LDA $0573
+0B289 8D 07 20                      STA $2007
+0B28C AD 74 05                      LDA $0574
+0B28F 8D 07 20                      STA $2007
+0B292 AD 75 05                      LDA $0575
+0B295 8D 07 20                      STA $2007
+0B298 AD 76 05                      LDA $0576
+0B29B 8D 07 20                      STA $2007
+0B29E AD 77 05                      LDA $0577
+0B2A1 8D 07 20                      STA $2007
+0B2A4 AD 78 05                      LDA $0578
+0B2A7 8D 07 20                      STA $2007
+0B2AA AD 79 05                      LDA $0579
+0B2AD 8D 07 20                      STA $2007
+0B2B0 AD 7A 05                      LDA $057A
+0B2B3 8D 07 20                      STA $2007
+0B2B6 AD 7B 05                      LDA $057B
+0B2B9 8D 07 20                      STA $2007
+0B2BC AD 7C 05                      LDA $057C
+0B2BF 8D 07 20                      STA $2007
+0B2C2 AD 7D 05                      LDA $057D
+0B2C5 8D 07 20                      STA $2007
+0B2C8 AD 7E 05                      LDA $057E
+0B2CB 8D 07 20                      STA $2007
+0B2CE AD 7F 05                      LDA $057F
+0B2D1 8D 07 20                      STA $2007
+0B2D4 AD 80 05                      LDA $0580
+0B2D7 8D 07 20                      STA $2007
+0B2DA AD 81 05                      LDA $0581
+0B2DD 8D 07 20                      STA $2007
+0B2E0 AD 82 05                      LDA $0582
+0B2E3 8D 07 20                      STA $2007
+0B2E6 AD 83 05                      LDA $0583
+0B2E9 8D 07 20                      STA $2007
+0B2EC AD 84 05                      LDA $0584
+0B2EF 8D 07 20                      STA $2007
+0B2F2 AD 85 05                      LDA $0585
+0B2F5 8D 07 20                      STA $2007
+0B2F8 AD 86 05                      LDA $0586
+0B2FB 8D 07 20                      STA $2007
+0B2FE AD 87 05                      LDA $0587
+0B301 8D 07 20                      STA $2007
+0B304 AD 88 05                      LDA $0588
+0B307 8D 07 20                      STA $2007
+0B30A AD 89 05                      LDA $0589
+0B30D 8D 07 20                      STA $2007
+0B310 AD 8A 05                      LDA $058A
+0B313 8D 07 20                      STA $2007
+0B316 AD 8B 05                      LDA $058B
+0B319 8D 07 20                      STA $2007
+0B31C AD 8C 05                      LDA $058C
+0B31F 8D 07 20                      STA $2007
+0B322 AD 8D 05                      LDA $058D
+0B325 8D 07 20                      STA $2007
+0B328 AD 8E 05                      LDA $058E
+0B32B 8D 07 20                      STA $2007
+0B32E AD 8F 05                      LDA $058F
+0B331 8D 07 20                      STA $2007
+0B334 AD 90 05                      LDA $0590
+0B337 8D 07 20                      STA $2007
+0B33A AD 91 05                      LDA $0591
+0B33D 8D 07 20                      STA $2007
+0B340 AD 92 05                      LDA $0592
+0B343 8D 07 20                      STA $2007
+0B346 AD 93 05                      LDA $0593
+0B349 8D 07 20                      STA $2007
+0B34C AD 94 05                      LDA $0594
+0B34F 8D 07 20                      STA $2007
+0B352 AD 95 05                      LDA $0595
+0B355 8D 07 20                      STA $2007
+0B358 AD 96 05                      LDA $0596
+0B35B 8D 07 20                      STA $2007
+0B35E AD 97 05                      LDA $0597
+0B361 8D 07 20                      STA $2007
+0B364 AD 98 05                      LDA $0598
+0B367 8D 07 20                      STA $2007
+0B36A AD 99 05                      LDA $0599
+0B36D 8D 07 20                      STA $2007
+0B370 AD 9A 05                      LDA $059A
+0B373 8D 07 20                      STA $2007
+0B376 AD 9B 05                      LDA $059B
+0B379 8D 07 20                      STA $2007
+0B37C AD 9C 05                      LDA $059C
+0B37F 8D 07 20                      STA $2007
+0B382 AD 9D 05                      LDA $059D
+0B385 8D 07 20                      STA $2007
+0B388 AD 9E 05                      LDA $059E
+0B38B 8D 07 20                      STA $2007
+0B38E AD 9F 05                      LDA $059F
+0B391 8D 07 20                      STA $2007
+0B394 AD A0 05                      LDA $05A0
+0B397 8D 07 20                      STA $2007
+0B39A AD A1 05                      LDA $05A1
+0B39D 8D 07 20                      STA $2007
+0B3A0 AD A2 05                      LDA $05A2
+0B3A3 8D 07 20                      STA $2007
+0B3A6 AD A3 05                      LDA $05A3
+0B3A9 8D 07 20                      STA $2007
+0B3AC AD A4 05                      LDA $05A4
+0B3AF 8D 07 20                      STA $2007
+0B3B2 AD A5 05                      LDA $05A5
+0B3B5 8D 07 20                      STA $2007
+0B3B8 AD A6 05                      LDA $05A6
+0B3BB 8D 07 20                      STA $2007
+0B3BE AD A7 05                      LDA $05A7
+0B3C1 8D 07 20                      STA $2007
+0B3C4 AD A8 05                      LDA $05A8
+0B3C7 8D 07 20                      STA $2007
+0B3CA AD A9 05                      LDA $05A9
+0B3CD 8D 07 20                      STA $2007
+0B3D0 AD AA 05                      LDA $05AA
+0B3D3 8D 07 20                      STA $2007
+0B3D6 AD AB 05                      LDA $05AB
+0B3D9 8D 07 20                      STA $2007
+0B3DC AD AC 05                      LDA $05AC
+0B3DF 8D 07 20                      STA $2007
+0B3E2 AD AD 05                      LDA $05AD
+0B3E5 8D 07 20                      STA $2007
+0B3E8 AD AE 05                      LDA $05AE
+0B3EB 8D 07 20                      STA $2007
+0B3EE AD AF 05                      LDA $05AF
+0B3F1 8D 07 20                      STA $2007
+0B3F4 AD B0 05                      LDA $05B0
+0B3F7 8D 07 20                      STA $2007
+0B3FA AD B1 05                      LDA $05B1
+0B3FD 8D 07 20                      STA $2007
+0B400 AD B2 05                      LDA $05B2
+0B403 8D 07 20                      STA $2007
+0B406 AD B3 05                      LDA $05B3
+0B409 8D 07 20                      STA $2007
+0B40C AD B4 05                      LDA $05B4
+0B40F 8D 07 20                      STA $2007
+0B412 AD B5 05                      LDA $05B5
+0B415 8D 07 20                      STA $2007
+0B418 AD B6 05                      LDA $05B6
+0B41B 8D 07 20                      STA $2007
+0B41E AD B7 05                      LDA $05B7
+0B421 8D 07 20                      STA $2007
+0B424 AD B8 05                      LDA $05B8
+0B427 8D 07 20                      STA $2007
+0B42A AD B9 05                      LDA $05B9
+0B42D 8D 07 20                      STA $2007
+0B430 AD BA 05                      LDA $05BA
+0B433 8D 07 20                      STA $2007
+0B436 AD BB 05                      LDA $05BB
+0B439 8D 07 20                      STA $2007
+0B43C AD BC 05                      LDA $05BC
+0B43F 8D 07 20                      STA $2007
+0B442 AD BD 05                      LDA $05BD
+0B445 8D 07 20                      STA $2007
+0B448 AD BE 05                      LDA $05BE
+0B44B 8D 07 20                      STA $2007
+0B44E AD BF 05                      LDA $05BF
+0B451 8D 07 20                      STA $2007
+0B454 AD C0 05                      LDA $05C0
+0B457 8D 07 20                      STA $2007
+0B45A AD C1 05                      LDA $05C1
+0B45D 8D 07 20                      STA $2007
+0B460 AD C2 05                      LDA $05C2
+0B463 8D 07 20                      STA $2007
+0B466 AD C3 05                      LDA $05C3
+0B469 8D 07 20                      STA $2007
+0B46C AD C4 05                      LDA $05C4
+0B46F 8D 07 20                      STA $2007
+0B472 AD C5 05                      LDA $05C5
+0B475 8D 07 20                      STA $2007
+0B478 AD C6 05                      LDA $05C6
+0B47B 8D 07 20                      STA $2007
+0B47E AD C7 05                      LDA $05C7
+0B481 8D 07 20                      STA $2007
+0B484 AD C8 05                      LDA $05C8
+0B487 8D 07 20                      STA $2007
+0B48A AD C9 05                      LDA $05C9
+0B48D 8D 07 20                      STA $2007
+0B490 AD CA 05                      LDA $05CA
+0B493 8D 07 20                      STA $2007
+0B496 AD CB 05                      LDA $05CB
+0B499 8D 07 20                      STA $2007
+0B49C AD CC 05                      LDA $05CC
+0B49F 8D 07 20                      STA $2007
+0B4A2 AD CD 05                      LDA $05CD
+0B4A5 8D 07 20                      STA $2007
+0B4A8 AD CE 05                      LDA $05CE
+0B4AB 8D 07 20                      STA $2007
+0B4AE AD CF 05                      LDA $05CF
+0B4B1 8D 07 20                      STA $2007
+0B4B4 AD D0 05                      LDA $05D0
+0B4B7 8D 07 20                      STA $2007
+0B4BA AD D1 05                      LDA $05D1
+0B4BD 8D 07 20                      STA $2007
+0B4C0 AD D2 05                      LDA $05D2
+0B4C3 8D 07 20                      STA $2007
+0B4C6 AD D3 05                      LDA $05D3
+0B4C9 8D 07 20                      STA $2007
+0B4CC AD D4 05                      LDA $05D4
+0B4CF 8D 07 20                      STA $2007
+0B4D2 AD D5 05                      LDA $05D5
+0B4D5 8D 07 20                      STA $2007
+0B4D8 AD D6 05                      LDA $05D6
+0B4DB 8D 07 20                      STA $2007
+0B4DE AD D7 05                      LDA $05D7
+0B4E1 8D 07 20                      STA $2007
+0B4E4 AD D8 05                      LDA $05D8
+0B4E7 8D 07 20                      STA $2007
+0B4EA AD D9 05                      LDA $05D9
+0B4ED 8D 07 20                      STA $2007
+0B4F0 AD DA 05                      LDA $05DA
+0B4F3 8D 07 20                      STA $2007
+0B4F6 AD DB 05                      LDA $05DB
+0B4F9 8D 07 20                      STA $2007
+0B4FC AD DC 05                      LDA $05DC
+0B4FF 8D 07 20                      STA $2007
+0B502 AD DD 05                      LDA $05DD
+0B505 8D 07 20                      STA $2007
+0B508 AD DE 05                      LDA $05DE
+0B50B 8D 07 20                      STA $2007
+0B50E AD DF 05                      LDA $05DF
+0B511 8D 07 20                      STA $2007
+0B514 AD E0 05                      LDA $05E0
+0B517 8D 07 20                      STA $2007
+0B51A AD E1 05                      LDA $05E1
+0B51D 8D 07 20                      STA $2007
+0B520 AD E2 05                      LDA $05E2
+0B523 8D 07 20                      STA $2007
+0B526 AD E3 05                      LDA $05E3
+0B529 8D 07 20                      STA $2007
+0B52C AD E4 05                      LDA $05E4
+0B52F 8D 07 20                      STA $2007
+0B532 AD E5 05                      LDA $05E5
+0B535 8D 07 20                      STA $2007
+0B538 AD E6 05                      LDA $05E6
+0B53B 8D 07 20                      STA $2007
+0B53E AD E7 05                      LDA $05E7
+0B541 8D 07 20                      STA $2007
+0B544 AD E8 05                      LDA $05E8
+0B547 8D 07 20                      STA $2007
+0B54A AD E9 05                      LDA $05E9
+0B54D 8D 07 20                      STA $2007
+0B550 AD EA 05                      LDA $05EA
+0B553 8D 07 20                      STA $2007
+0B556 AD EB 05                      LDA $05EB
+0B559 8D 07 20                      STA $2007
+0B55C AD EC 05                      LDA $05EC
+0B55F 8D 07 20                      STA $2007
+0B562 AD ED 05                      LDA $05ED
+0B565 8D 07 20                      STA $2007
+0B568 AD EE 05                      LDA $05EE
+0B56B 8D 07 20                      STA $2007
+0B56E AD EF 05                      LDA $05EF
+0B571 8D 07 20                      STA $2007
+0B574 AD F0 05                      LDA $05F0
+0B577 8D 07 20                      STA $2007
+0B57A AD F1 05                      LDA $05F1
+0B57D 8D 07 20                      STA $2007
+0B580 AD F2 05                      LDA $05F2
+0B583 8D 07 20                      STA $2007
+0B586 AD F3 05                      LDA $05F3
+0B589 8D 07 20                      STA $2007
+0B58C AD F4 05                      LDA $05F4
+0B58F 8D 07 20                      STA $2007
+0B592 AD F5 05                      LDA $05F5
+0B595 8D 07 20                      STA $2007
+0B598 AD F6 05                      LDA $05F6
+0B59B 8D 07 20                      STA $2007
+0B59E AD F7 05                      LDA $05F7
+0B5A1 8D 07 20                      STA $2007
+0B5A4 AD F8 05                      LDA $05F8
+0B5A7 8D 07 20                      STA $2007
+0B5AA AD F9 05                      LDA $05F9
+0B5AD 8D 07 20                      STA $2007
+0B5B0 AD FA 05                      LDA $05FA
+0B5B3 8D 07 20                      STA $2007
+0B5B6 AD FB 05                      LDA $05FB
+0B5B9 8D 07 20                      STA $2007
+0B5BC AD FC 05                      LDA $05FC
+0B5BF 8D 07 20                      STA $2007
+0B5C2 AD FD 05                      LDA $05FD
+0B5C5 8D 07 20                      STA $2007
+0B5C8 AD FE 05                      LDA $05FE
+0B5CB 8D 07 20                      STA $2007
+0B5CE AD FF 05                      LDA $05FF
+0B5D1 8D 07 20                      STA $2007
+0B5D4 60                            RTS
+0B5D5                           
+0B5D5                           BA_Up3:
+0B5D5 2C 02 20                      BIT $2002
+0B5D8 A9 23                         LDA #$23
+0B5DA 8D 06 20                      STA $2006
+0B5DD A9 00                         LDA #$00
+0B5DF 8D 06 20                      STA $2006
+0B5E2 AD 00 06                      LDA $0600
+0B5E5 8D 07 20                      STA $2007
+0B5E8 AD 01 06                      LDA $0601
+0B5EB 8D 07 20                      STA $2007
+0B5EE AD 02 06                      LDA $0602
+0B5F1 8D 07 20                      STA $2007
+0B5F4 AD 03 06                      LDA $0603
+0B5F7 8D 07 20                      STA $2007
+0B5FA AD 04 06                      LDA $0604
+0B5FD 8D 07 20                      STA $2007
+0B600 AD 05 06                      LDA $0605
+0B603 8D 07 20                      STA $2007
+0B606 AD 06 06                      LDA $0606
+0B609 8D 07 20                      STA $2007
+0B60C AD 07 06                      LDA $0607
+0B60F 8D 07 20                      STA $2007
+0B612 AD 08 06                      LDA $0608
+0B615 8D 07 20                      STA $2007
+0B618 AD 09 06                      LDA $0609
+0B61B 8D 07 20                      STA $2007
+0B61E AD 0A 06                      LDA $060A
+0B621 8D 07 20                      STA $2007
+0B624 AD 0B 06                      LDA $060B
+0B627 8D 07 20                      STA $2007
+0B62A AD 0C 06                      LDA $060C
+0B62D 8D 07 20                      STA $2007
+0B630 AD 0D 06                      LDA $060D
+0B633 8D 07 20                      STA $2007
+0B636 AD 0E 06                      LDA $060E
+0B639 8D 07 20                      STA $2007
+0B63C AD 0F 06                      LDA $060F
+0B63F 8D 07 20                      STA $2007
+0B642 AD 10 06                      LDA $0610
+0B645 8D 07 20                      STA $2007
+0B648 AD 11 06                      LDA $0611
+0B64B 8D 07 20                      STA $2007
+0B64E AD 12 06                      LDA $0612
+0B651 8D 07 20                      STA $2007
+0B654 AD 13 06                      LDA $0613
+0B657 8D 07 20                      STA $2007
+0B65A AD 14 06                      LDA $0614
+0B65D 8D 07 20                      STA $2007
+0B660 AD 15 06                      LDA $0615
+0B663 8D 07 20                      STA $2007
+0B666 AD 16 06                      LDA $0616
+0B669 8D 07 20                      STA $2007
+0B66C AD 17 06                      LDA $0617
+0B66F 8D 07 20                      STA $2007
+0B672 AD 18 06                      LDA $0618
+0B675 8D 07 20                      STA $2007
+0B678 AD 19 06                      LDA $0619
+0B67B 8D 07 20                      STA $2007
+0B67E AD 1A 06                      LDA $061A
+0B681 8D 07 20                      STA $2007
+0B684 AD 1B 06                      LDA $061B
+0B687 8D 07 20                      STA $2007
+0B68A AD 1C 06                      LDA $061C
+0B68D 8D 07 20                      STA $2007
+0B690 AD 1D 06                      LDA $061D
+0B693 8D 07 20                      STA $2007
+0B696 AD 1E 06                      LDA $061E
+0B699 8D 07 20                      STA $2007
+0B69C AD 1F 06                      LDA $061F
+0B69F 8D 07 20                      STA $2007
+0B6A2 AD 20 06                      LDA $0620
+0B6A5 8D 07 20                      STA $2007
+0B6A8 AD 21 06                      LDA $0621
+0B6AB 8D 07 20                      STA $2007
+0B6AE AD 22 06                      LDA $0622
+0B6B1 8D 07 20                      STA $2007
+0B6B4 AD 23 06                      LDA $0623
+0B6B7 8D 07 20                      STA $2007
+0B6BA AD 24 06                      LDA $0624
+0B6BD 8D 07 20                      STA $2007
+0B6C0 AD 25 06                      LDA $0625
+0B6C3 8D 07 20                      STA $2007
+0B6C6 AD 26 06                      LDA $0626
+0B6C9 8D 07 20                      STA $2007
+0B6CC AD 27 06                      LDA $0627
+0B6CF 8D 07 20                      STA $2007
+0B6D2 AD 28 06                      LDA $0628
+0B6D5 8D 07 20                      STA $2007
+0B6D8 AD 29 06                      LDA $0629
+0B6DB 8D 07 20                      STA $2007
+0B6DE AD 2A 06                      LDA $062A
+0B6E1 8D 07 20                      STA $2007
+0B6E4 AD 2B 06                      LDA $062B
+0B6E7 8D 07 20                      STA $2007
+0B6EA AD 2C 06                      LDA $062C
+0B6ED 8D 07 20                      STA $2007
+0B6F0 AD 2D 06                      LDA $062D
+0B6F3 8D 07 20                      STA $2007
+0B6F6 AD 2E 06                      LDA $062E
+0B6F9 8D 07 20                      STA $2007
+0B6FC AD 2F 06                      LDA $062F
+0B6FF 8D 07 20                      STA $2007
+0B702 AD 30 06                      LDA $0630
+0B705 8D 07 20                      STA $2007
+0B708 AD 31 06                      LDA $0631
+0B70B 8D 07 20                      STA $2007
+0B70E AD 32 06                      LDA $0632
+0B711 8D 07 20                      STA $2007
+0B714 AD 33 06                      LDA $0633
+0B717 8D 07 20                      STA $2007
+0B71A AD 34 06                      LDA $0634
+0B71D 8D 07 20                      STA $2007
+0B720 AD 35 06                      LDA $0635
+0B723 8D 07 20                      STA $2007
+0B726 AD 36 06                      LDA $0636
+0B729 8D 07 20                      STA $2007
+0B72C AD 37 06                      LDA $0637
+0B72F 8D 07 20                      STA $2007
+0B732 AD 38 06                      LDA $0638
+0B735 8D 07 20                      STA $2007
+0B738 AD 39 06                      LDA $0639
+0B73B 8D 07 20                      STA $2007
+0B73E AD 3A 06                      LDA $063A
+0B741 8D 07 20                      STA $2007
+0B744 AD 3B 06                      LDA $063B
+0B747 8D 07 20                      STA $2007
+0B74A AD 3C 06                      LDA $063C
+0B74D 8D 07 20                      STA $2007
+0B750 AD 3D 06                      LDA $063D
+0B753 8D 07 20                      STA $2007
+0B756 AD 3E 06                      LDA $063E
+0B759 8D 07 20                      STA $2007
+0B75C AD 3F 06                      LDA $063F
+0B75F 8D 07 20                      STA $2007
+0B762 AD 40 06                      LDA $0640
+0B765 8D 07 20                      STA $2007
+0B768 AD 41 06                      LDA $0641
+0B76B 8D 07 20                      STA $2007
+0B76E AD 42 06                      LDA $0642
+0B771 8D 07 20                      STA $2007
+0B774 AD 43 06                      LDA $0643
+0B777 8D 07 20                      STA $2007
+0B77A AD 44 06                      LDA $0644
+0B77D 8D 07 20                      STA $2007
+0B780 AD 45 06                      LDA $0645
+0B783 8D 07 20                      STA $2007
+0B786 AD 46 06                      LDA $0646
+0B789 8D 07 20                      STA $2007
+0B78C AD 47 06                      LDA $0647
+0B78F 8D 07 20                      STA $2007
+0B792 AD 48 06                      LDA $0648
+0B795 8D 07 20                      STA $2007
+0B798 AD 49 06                      LDA $0649
+0B79B 8D 07 20                      STA $2007
+0B79E AD 4A 06                      LDA $064A
+0B7A1 8D 07 20                      STA $2007
+0B7A4 AD 4B 06                      LDA $064B
+0B7A7 8D 07 20                      STA $2007
+0B7AA AD 4C 06                      LDA $064C
+0B7AD 8D 07 20                      STA $2007
+0B7B0 AD 4D 06                      LDA $064D
+0B7B3 8D 07 20                      STA $2007
+0B7B6 AD 4E 06                      LDA $064E
+0B7B9 8D 07 20                      STA $2007
+0B7BC AD 4F 06                      LDA $064F
+0B7BF 8D 07 20                      STA $2007
+0B7C2 AD 50 06                      LDA $0650
+0B7C5 8D 07 20                      STA $2007
+0B7C8 AD 51 06                      LDA $0651
+0B7CB 8D 07 20                      STA $2007
+0B7CE AD 52 06                      LDA $0652
+0B7D1 8D 07 20                      STA $2007
+0B7D4 AD 53 06                      LDA $0653
+0B7D7 8D 07 20                      STA $2007
+0B7DA AD 54 06                      LDA $0654
+0B7DD 8D 07 20                      STA $2007
+0B7E0 AD 55 06                      LDA $0655
+0B7E3 8D 07 20                      STA $2007
+0B7E6 AD 56 06                      LDA $0656
+0B7E9 8D 07 20                      STA $2007
+0B7EC AD 57 06                      LDA $0657
+0B7EF 8D 07 20                      STA $2007
+0B7F2 AD 58 06                      LDA $0658
+0B7F5 8D 07 20                      STA $2007
+0B7F8 AD 59 06                      LDA $0659
+0B7FB 8D 07 20                      STA $2007
+0B7FE AD 5A 06                      LDA $065A
+0B801 8D 07 20                      STA $2007
+0B804 AD 5B 06                      LDA $065B
+0B807 8D 07 20                      STA $2007
+0B80A AD 5C 06                      LDA $065C
+0B80D 8D 07 20                      STA $2007
+0B810 AD 5D 06                      LDA $065D
+0B813 8D 07 20                      STA $2007
+0B816 AD 5E 06                      LDA $065E
+0B819 8D 07 20                      STA $2007
+0B81C AD 5F 06                      LDA $065F
+0B81F 8D 07 20                      STA $2007
+0B822 AD 60 06                      LDA $0660
+0B825 8D 07 20                      STA $2007
+0B828 AD 61 06                      LDA $0661
+0B82B 8D 07 20                      STA $2007
+0B82E AD 62 06                      LDA $0662
+0B831 8D 07 20                      STA $2007
+0B834 AD 63 06                      LDA $0663
+0B837 8D 07 20                      STA $2007
+0B83A AD 64 06                      LDA $0664
+0B83D 8D 07 20                      STA $2007
+0B840 AD 65 06                      LDA $0665
+0B843 8D 07 20                      STA $2007
+0B846 AD 66 06                      LDA $0666
+0B849 8D 07 20                      STA $2007
+0B84C AD 67 06                      LDA $0667
+0B84F 8D 07 20                      STA $2007
+0B852 AD 68 06                      LDA $0668
+0B855 8D 07 20                      STA $2007
+0B858 AD 69 06                      LDA $0669
+0B85B 8D 07 20                      STA $2007
+0B85E AD 6A 06                      LDA $066A
+0B861 8D 07 20                      STA $2007
+0B864 AD 6B 06                      LDA $066B
+0B867 8D 07 20                      STA $2007
+0B86A AD 6C 06                      LDA $066C
+0B86D 8D 07 20                      STA $2007
+0B870 AD 6D 06                      LDA $066D
+0B873 8D 07 20                      STA $2007
+0B876 AD 6E 06                      LDA $066E
+0B879 8D 07 20                      STA $2007
+0B87C AD 6F 06                      LDA $066F
+0B87F 8D 07 20                      STA $2007
+0B882 AD 70 06                      LDA $0670
+0B885 8D 07 20                      STA $2007
+0B888 AD 71 06                      LDA $0671
+0B88B 8D 07 20                      STA $2007
+0B88E AD 72 06                      LDA $0672
+0B891 8D 07 20                      STA $2007
+0B894 AD 73 06                      LDA $0673
+0B897 8D 07 20                      STA $2007
+0B89A AD 74 06                      LDA $0674
+0B89D 8D 07 20                      STA $2007
+0B8A0 AD 75 06                      LDA $0675
+0B8A3 8D 07 20                      STA $2007
+0B8A6 AD 76 06                      LDA $0676
+0B8A9 8D 07 20                      STA $2007
+0B8AC AD 77 06                      LDA $0677
+0B8AF 8D 07 20                      STA $2007
+0B8B2 AD 78 06                      LDA $0678
+0B8B5 8D 07 20                      STA $2007
+0B8B8 AD 79 06                      LDA $0679
+0B8BB 8D 07 20                      STA $2007
+0B8BE AD 7A 06                      LDA $067A
+0B8C1 8D 07 20                      STA $2007
+0B8C4 AD 7B 06                      LDA $067B
+0B8C7 8D 07 20                      STA $2007
+0B8CA AD 7C 06                      LDA $067C
+0B8CD 8D 07 20                      STA $2007
+0B8D0 AD 7D 06                      LDA $067D
+0B8D3 8D 07 20                      STA $2007
+0B8D6 AD 7E 06                      LDA $067E
+0B8D9 8D 07 20                      STA $2007
+0B8DC AD 7F 06                      LDA $067F
+0B8DF 8D 07 20                      STA $2007
+0B8E2 AD 80 06                      LDA $0680
+0B8E5 8D 07 20                      STA $2007
+0B8E8 AD 81 06                      LDA $0681
+0B8EB 8D 07 20                      STA $2007
+0B8EE AD 82 06                      LDA $0682
+0B8F1 8D 07 20                      STA $2007
+0B8F4 AD 83 06                      LDA $0683
+0B8F7 8D 07 20                      STA $2007
+0B8FA AD 84 06                      LDA $0684
+0B8FD 8D 07 20                      STA $2007
+0B900 AD 85 06                      LDA $0685
+0B903 8D 07 20                      STA $2007
+0B906 AD 86 06                      LDA $0686
+0B909 8D 07 20                      STA $2007
+0B90C AD 87 06                      LDA $0687
+0B90F 8D 07 20                      STA $2007
+0B912 AD 88 06                      LDA $0688
+0B915 8D 07 20                      STA $2007
+0B918 AD 89 06                      LDA $0689
+0B91B 8D 07 20                      STA $2007
+0B91E AD 8A 06                      LDA $068A
+0B921 8D 07 20                      STA $2007
+0B924 AD 8B 06                      LDA $068B
+0B927 8D 07 20                      STA $2007
+0B92A AD 8C 06                      LDA $068C
+0B92D 8D 07 20                      STA $2007
+0B930 AD 8D 06                      LDA $068D
+0B933 8D 07 20                      STA $2007
+0B936 AD 8E 06                      LDA $068E
+0B939 8D 07 20                      STA $2007
+0B93C AD 8F 06                      LDA $068F
+0B93F 8D 07 20                      STA $2007
+0B942 AD 90 06                      LDA $0690
+0B945 8D 07 20                      STA $2007
+0B948 AD 91 06                      LDA $0691
+0B94B 8D 07 20                      STA $2007
+0B94E AD 92 06                      LDA $0692
+0B951 8D 07 20                      STA $2007
+0B954 AD 93 06                      LDA $0693
+0B957 8D 07 20                      STA $2007
+0B95A AD 94 06                      LDA $0694
+0B95D 8D 07 20                      STA $2007
+0B960 AD 95 06                      LDA $0695
+0B963 8D 07 20                      STA $2007
+0B966 AD 96 06                      LDA $0696
+0B969 8D 07 20                      STA $2007
+0B96C AD 97 06                      LDA $0697
+0B96F 8D 07 20                      STA $2007
+0B972 AD 98 06                      LDA $0698
+0B975 8D 07 20                      STA $2007
+0B978 AD 99 06                      LDA $0699
+0B97B 8D 07 20                      STA $2007
+0B97E AD 9A 06                      LDA $069A
+0B981 8D 07 20                      STA $2007
+0B984 AD 9B 06                      LDA $069B
+0B987 8D 07 20                      STA $2007
+0B98A AD 9C 06                      LDA $069C
+0B98D 8D 07 20                      STA $2007
+0B990 AD 9D 06                      LDA $069D
+0B993 8D 07 20                      STA $2007
+0B996 AD 9E 06                      LDA $069E
+0B999 8D 07 20                      STA $2007
+0B99C AD 9F 06                      LDA $069F
+0B99F 8D 07 20                      STA $2007
+0B9A2 AD A0 06                      LDA $06A0
+0B9A5 8D 07 20                      STA $2007
+0B9A8 AD A1 06                      LDA $06A1
+0B9AB 8D 07 20                      STA $2007
+0B9AE AD A2 06                      LDA $06A2
+0B9B1 8D 07 20                      STA $2007
+0B9B4 AD A3 06                      LDA $06A3
+0B9B7 8D 07 20                      STA $2007
+0B9BA AD A4 06                      LDA $06A4
+0B9BD 8D 07 20                      STA $2007
+0B9C0 AD A5 06                      LDA $06A5
+0B9C3 8D 07 20                      STA $2007
+0B9C6 AD A6 06                      LDA $06A6
+0B9C9 8D 07 20                      STA $2007
+0B9CC AD A7 06                      LDA $06A7
+0B9CF 8D 07 20                      STA $2007
+0B9D2 AD A8 06                      LDA $06A8
+0B9D5 8D 07 20                      STA $2007
+0B9D8 AD A9 06                      LDA $06A9
+0B9DB 8D 07 20                      STA $2007
+0B9DE AD AA 06                      LDA $06AA
+0B9E1 8D 07 20                      STA $2007
+0B9E4 AD AB 06                      LDA $06AB
+0B9E7 8D 07 20                      STA $2007
+0B9EA AD AC 06                      LDA $06AC
+0B9ED 8D 07 20                      STA $2007
+0B9F0 AD AD 06                      LDA $06AD
+0B9F3 8D 07 20                      STA $2007
+0B9F6 AD AE 06                      LDA $06AE
+0B9F9 8D 07 20                      STA $2007
+0B9FC AD AF 06                      LDA $06AF
+0B9FF 8D 07 20                      STA $2007
+0BA02 AD B0 06                      LDA $06B0
+0BA05 8D 07 20                      STA $2007
+0BA08 AD B1 06                      LDA $06B1
+0BA0B 8D 07 20                      STA $2007
+0BA0E AD B2 06                      LDA $06B2
+0BA11 8D 07 20                      STA $2007
+0BA14 AD B3 06                      LDA $06B3
+0BA17 8D 07 20                      STA $2007
+0BA1A AD B4 06                      LDA $06B4
+0BA1D 8D 07 20                      STA $2007
+0BA20 AD B5 06                      LDA $06B5
+0BA23 8D 07 20                      STA $2007
+0BA26 AD B6 06                      LDA $06B6
+0BA29 8D 07 20                      STA $2007
+0BA2C AD B7 06                      LDA $06B7
+0BA2F 8D 07 20                      STA $2007
+0BA32 AD B8 06                      LDA $06B8
+0BA35 8D 07 20                      STA $2007
+0BA38 AD B9 06                      LDA $06B9
+0BA3B 8D 07 20                      STA $2007
+0BA3E AD BA 06                      LDA $06BA
+0BA41 8D 07 20                      STA $2007
+0BA44 AD BB 06                      LDA $06BB
+0BA47 8D 07 20                      STA $2007
+0BA4A AD BC 06                      LDA $06BC
+0BA4D 8D 07 20                      STA $2007
+0BA50 AD BD 06                      LDA $06BD
+0BA53 8D 07 20                      STA $2007
+0BA56 AD BE 06                      LDA $06BE
+0BA59 8D 07 20                      STA $2007
+0BA5C AD BF 06                      LDA $06BF
+0BA5F 8D 07 20                      STA $2007
+0BA62 60                            RTS
+0BA63                           
